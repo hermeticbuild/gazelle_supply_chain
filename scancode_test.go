@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bazelbuild/bazel-gazelle/config"
+	"github.com/bazelbuild/bazel-gazelle/language"
 )
 
 const scancodeMulti = `{"files":[{"percentage_of_license_text":96.5,"license_detections":[
@@ -112,5 +115,55 @@ func TestScancodeIsTheDefaultDetector(t *testing.T) {
 	d, err := Detect("", []byte("default detector test"), 0)
 	if err != nil || len(d.IDs) != 2 {
 		t.Fatalf("an empty detector must select scancode: %+v, %v", d, err)
+	}
+}
+
+func TestDefaultDetectorFallsBackWithoutScancode(t *testing.T) {
+	defaultDetector = ""
+	defer func() { defaultDetector = DetectorLicenseCheck }()
+	t.Setenv(scancodeEnv, "")
+	if got := resolveDefaultDetector(); got != DetectorLicenseCheck {
+		t.Fatalf("without scancode the default is %q, want licensecheck", got)
+	}
+	fakeScancode(t, scancodeMulti)
+	if got := resolveDefaultDetector(); got != DetectorScancode {
+		t.Fatalf("with scancode the default is %q, want scancode", got)
+	}
+}
+
+const scancodeCopyright = `{"files":[{"percentage_of_license_text":100,
+ "copyrights":[{"copyright":"Copyright (c) 2006 A"},{"copyright":"Copyright (c) 2011 B"},{"copyright":"Copyright (c) 2006 A"}],
+ "license_detections":[{"license_expression_spdx":"MIT","matches":[{"score":100}]}]}]}`
+
+func TestScancodeCopyrights(t *testing.T) {
+	d, err := parseScancode([]byte(scancodeCopyright), 90)
+	if err != nil || strings.Join(d.Copyrights, "|") != "Copyright (c) 2006 A|Copyright (c) 2011 B" {
+		t.Fatalf("copyrights must be extracted without duplicates: %+v, %v", d, err)
+	}
+}
+
+func TestGenerateCopyrightNotice(t *testing.T) {
+	fakeScancode(t, scancodeCopyright)
+	root := t.TempDir()
+	// The report cache is keyed by content, so use text no other test scans.
+	write(t, root, "LICENSE", mitText+"\ncopyright test")
+
+	l := NewLanguage()
+	c := config.New()
+	c.RepoRoot = root
+	c.Exts = map[string]interface{}{}
+	l.Configure(c, "", parse(t, "", "# gazelle:license_detector scancode\n# gazelle:license_default //:package_metadata detect\n"))
+	res := l.GenerateRules(language.GenerateArgs{Config: c, Rel: "", File: parse(t, "", "")})
+
+	cn := byName(res.Gen, "copyright_notice", "gazelle_generated_copyright_notice")
+	if cn == nil || strings.Join(cn.AttrStrings("text"), "|") != "Copyright (c) 2006 A|Copyright (c) 2011 B" {
+		for _, r := range res.Gen {
+			t.Logf("%s %s", r.Kind(), r.Name())
+		}
+		t.Fatalf("missing copyright_notice")
+	}
+	m := byName(res.Gen, "package_metadata", "package_metadata")
+	if m == nil || !strings.Contains(strings.Join(m.AttrStrings("attributes"), ","), ":gazelle_generated_copyright_notice") {
+		t.Fatalf("package_metadata must reference the copyright_notice: %v", res.Gen)
 	}
 }

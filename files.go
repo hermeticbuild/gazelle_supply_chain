@@ -84,6 +84,8 @@ type declaration struct {
 	// kindID is the LicenseRef- id that needs a license_kind next to its
 	// license() targets.
 	kindID string
+	// copyrights are the notices found in the license files, deduplicated.
+	copyrights []string
 }
 
 // register records the declaration made at its owner directory.

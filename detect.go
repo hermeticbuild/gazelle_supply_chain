@@ -19,8 +19,20 @@ const (
 )
 
 // defaultDetector reads license files unless license_detector says otherwise.
-// It is a variable so that tests, which have no scancode, can pin another.
-var defaultDetector = DetectorScancode
+// Empty means scancode when its executable is available, licensecheck
+// otherwise. Tests pin a detector here.
+var defaultDetector = ""
+
+// resolveDefaultDetector returns the detector used when none is selected.
+func resolveDefaultDetector() string {
+	if defaultDetector != "" {
+		return defaultDetector
+	}
+	if _, err := scancodeBinary(); err == nil {
+		return DetectorScancode
+	}
+	return DetectorLicenseCheck
+}
 
 // detectorNames lists the detectors for messages.
 const detectorNames = "licensecheck, licenseclassifier or scancode"
@@ -46,6 +58,9 @@ type Detection struct {
 	Percent float64
 	// Standard reports whether Percent reached the requested minimum.
 	Standard bool
+	// Copyrights are the copyright notices found in the text. Only scancode
+	// reports them.
+	Copyrights []string
 }
 
 // validateConfidence checks a minimum percentage for a detector.
@@ -82,7 +97,7 @@ func validDetector(name string) bool {
 //     that mixes a standard license with custom terms is not standard.
 func Detect(detector string, text []byte, minPercent float64) (Detection, error) {
 	if detector == "" {
-		detector = defaultDetector
+		detector = resolveDefaultDetector()
 	}
 	if minPercent <= 0 {
 		minPercent = defaultConfidence[detector]

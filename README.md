@@ -78,6 +78,7 @@ Target names are always `gazelle_generated_` followed by a suffix:
 
 - `license()`: `gazelle_generated_<suffix>`, where `<suffix>` is the license file name lowercased, with every character that isn't `a-z` or `0-9` replaced by `_`, and leading and trailing `_` trimmed. `LICENSE` gives `gazelle_generated_license`, `LICENSE.txt` gives `gazelle_generated_license_txt`, `LICENSE-APACHE` gives `gazelle_generated_license_apache`, and `COPYING` gives `gazelle_generated_copying`. If the directory has no matching file, a single `gazelle_generated_license` is written without `text`.
 - `license_kind()` (only for `LicenseRef-` ids): `gazelle_generated_kind`.
+- `copyright_notice()` (`detect` with the `scancode` detector only): `gazelle_generated_copyright_notice`, with the copyright notices found in the license files (deduplicated) as `text`, added to the `package_metadata` attributes next to the licenses. It needs a `package_metadata` that ships `//attributes:copyright_notice.bzl`. The other detectors report no copyright, so none is generated.
 - `package_metadata()` (only when created, see below): the name in the declared label, for example `package_metadata` in `//enterprise:package_metadata`.
 
 Symlinked license files are followed. If a scanned file such as `LICENSE-extra` is a symlink to `docs/terms/LICENSE`, the `license()` (and `license_kind()`) is written in `docs/terms` with `text = "LICENSE"`, because `text` can only name a file of its own package. The declared `package_metadata` still lists it, so it applies to everything the declaration covers. The target name comes from the symlink's name (`gazelle_generated_license_extra`). Symlinks that leave the repository or are broken are skipped.
@@ -90,13 +91,13 @@ This requires a `go_repository` that writes its metadata before Gazelle runs.
 
 ### Detectors and confidence
 
-Three detectors are available and you pick one. `scancode` is the default and needs its executable (see [below](#the-scancode-detector)); select `licensecheck` or `licenseclassifier` to run without it:
+Three detectors are available and you pick one. `scancode` is the default when its executable is available (see [below](#the-scancode-detector)), otherwise `licensecheck` is:
 
 | Detector | How it decides | Default confidence | Dependency |
 |---|---|---|---|
 | `licensecheck` | share of the file's words covered by SPDX license texts | 90 | [github.com/google/licensecheck](https://github.com/google/licensecheck) |
 | `licenseclassifier` | match confidence; the matches must also cover that share of the file's lines | 80 (also the minimum) | [github.com/google/licenseclassifier](https://github.com/google/licenseclassifier) |
-| `scancode` (default) | the lower of the lowest match score of the licenses found and the share of the file that is license text | 90 | [ScanCode Toolkit](https://github.com/aboutcode-org/scancode-toolkit), a Python program (see [below](#the-scancode-detector)) |
+| `scancode` (default when available) | the lower of the lowest match score of the licenses found and the share of the file that is license text | 90 | [ScanCode Toolkit](https://github.com/aboutcode-org/scancode-toolkit), a Python program (see [below](#the-scancode-detector)) |
 
 ```starlark
 # gazelle:license_detector licenseclassifier
@@ -134,7 +135,7 @@ gazelle_tools(
 )
 ```
 
-The repository rule creates a venv from that interpreter and installs `scancode_requirements.lock` into it: wheels only, every hash verified, nothing resolved or built at fetch time. The lock is for Python 3.12 and uses `scancode-toolkit-mini`, which has no native extraction dependencies (they lack wheels on some platforms) and is all license detection needs. Regenerate it with `uv pip compile scancode_requirements.in --universal --generate-hashes --python-version 3.12 -o scancode_requirements.lock`, or pass your own with `scancode_requirements`. Without `scancode_python` (and without `$GAZELLE_SCANCODE`), the default detector fails with an error saying so, so set `-license_detector=licensecheck` if you don't install it.
+The repository rule creates a venv from that interpreter and installs `scancode_requirements.lock` into it: wheels only, every hash verified, nothing resolved or built at fetch time. The lock is for Python 3.12 and uses `scancode-toolkit-mini`, which has no native extraction dependencies (they lack wheels on some platforms) and is all license detection needs. Regenerate it with `uv pip compile scancode_requirements.in --universal --generate-hashes --python-version 3.12 -o scancode_requirements.lock`, or pass your own with `scancode_requirements`. Without `scancode_python` (and without `$GAZELLE_SCANCODE`) the default detector falls back to `licensecheck`; selecting `scancode` explicitly then fails with an error saying so.
 
 A scan takes a few seconds (ScanCode loads its license index at every start), and each file is scanned once per Gazelle run, so reserve it for the files that need it with the per-file form: `-license_detector="scancode LICENSE"`.
 

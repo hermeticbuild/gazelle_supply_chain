@@ -42,7 +42,10 @@ func scancodeBinary() (string, error) {
 type scancodeReport struct {
 	Files []struct {
 		PercentageOfLicenseText float64 `json:"percentage_of_license_text"`
-		LicenseDetections       []struct {
+		Copyrights              []struct {
+			Copyright string `json:"copyright"`
+		} `json:"copyrights"`
+		LicenseDetections []struct {
 			Expression string `json:"license_expression_spdx"`
 			Matches    []struct {
 				Score float64 `json:"score"`
@@ -103,7 +106,7 @@ func runScancode(text []byte) ([]byte, error) {
 	}
 	out := filepath.Join(dir, "report.json")
 	var stderr bytes.Buffer
-	cmd := exec.Command(bin, "--license", "--quiet", "--processes", "0", "--json", out, filepath.Join(dir, "LICENSE"))
+	cmd := exec.Command(bin, "--license", "--copyright", "--quiet", "--processes", "0", "--json", out, filepath.Join(dir, "LICENSE"))
 	cmd.Stderr = &stderr
 	cmd.Env = append(os.Environ(), "PYTHONWARNINGS=ignore")
 	if err := cmd.Run(); err != nil {
@@ -144,6 +147,9 @@ func parseScancode(data []byte, minPercent float64) (Detection, error) {
 			}
 			d.IDs = appendUnique(d.IDs, id)
 		}
+	}
+	for _, c := range f.Copyrights {
+		d.Copyrights = appendUnique(d.Copyrights, c.Copyright)
 	}
 	if len(d.IDs) == 0 {
 		return d, nil

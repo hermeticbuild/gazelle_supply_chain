@@ -62,7 +62,7 @@
 // BUILD file) and win over the global setting. A file's confidence is the one
 // set for the detector that ends up reading it.
 //
-// scancode (the default, 90) runs the ScanCode Toolkit and uses its match
+// scancode (the default when available, 90) runs the ScanCode Toolkit and uses its match
 // scores; licensecheck (90) uses the share of the file covered by SPDX texts;
 // licenseclassifier (default and minimum 80) uses its match confidence.
 //
@@ -112,6 +112,8 @@ const (
 	licenseKind     = "license"
 	licenseKindKind = "license_kind"
 	metadataKind    = "package_metadata"
+	copyrightKind   = "copyright_notice"
+	copyrightName   = "gazelle_generated_copyright_notice"
 )
 
 type licenseLang struct {
@@ -211,7 +213,7 @@ func (s *subtreeFlag) Set(v string) error {
 func (l *licenseLang) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config) {
 	fs.StringVar(&l.flagDefault, "license_default", "", "default license target for every package, optionally followed by its SPDX id")
 	fs.Var(&l.flagSubtrees, "license_subtree", "dir=label [spdx]: license target for a directory and below (repeatable)")
-	fs.Var(&l.flagDetector, "license_detector", "name [file]: license detector, scancode (default), licensecheck or licenseclassifier, for everything or for one file (repeatable)")
+	fs.Var(&l.flagDetector, "license_detector", "name [file]: license detector, scancode (default when available, else licensecheck), licensecheck or licenseclassifier, for everything or for one file (repeatable)")
 	fs.Var(&l.flagConf, "license_confidence", "detector=percent: minimum confidence for a detector (repeatable)")
 	fs.StringVar(&l.flagFiles, "license_files", "", "license file names to scan, space or comma separated; `default` stands for the standard names")
 	fs.BoolVar(&l.flagFollow, "license_follow_symlinks", true, "follow symlinked license files to the real file")
@@ -500,7 +502,7 @@ func detectFile(dir, rel, name string, cfg *licenseConfig) (Detection, string, e
 		detector = v
 	}
 	if detector == "" {
-		detector = defaultDetector
+		detector = resolveDefaultDetector()
 	}
 	minPercent := cfg.confidence[detector]
 	if v, ok := cfg.fileConfidence[path.Join(rel, name)][detector]; ok {
@@ -644,6 +646,10 @@ func (*licenseLang) Kinds() map[string]rule.KindInfo {
 			NonEmptyAttrs:  map[string]bool{"identifier": true},
 			MergeableAttrs: map[string]bool{"identifier": true, "full_name": true},
 		},
+		copyrightKind: {
+			NonEmptyAttrs:  map[string]bool{"text": true},
+			MergeableAttrs: map[string]bool{"text": true},
+		},
 		// Only attributes is merged: an existing package_metadata keeps its purl.
 		metadataKind: {
 			MergeableAttrs: map[string]bool{"attributes": true},
@@ -660,6 +666,7 @@ func (*licenseLang) ApparentLoads(moduleToApparentName func(string) string) []ru
 		{Name: "@" + repo + "//licenses/rules:license.bzl", Symbols: []string{licenseKind}},
 		{Name: "@" + repo + "//licenses/rules:license_kind.bzl", Symbols: []string{licenseKindKind}},
 		{Name: "@" + repo + "//rules:package_metadata.bzl", Symbols: []string{metadataKind}},
+		{Name: "@" + repo + "//attributes:copyright_notice.bzl", Symbols: []string{copyrightKind}},
 	}
 }
 
@@ -729,6 +736,13 @@ func (l *licenseLang) GenerateRules(args language.GenerateArgs) language.Generat
 	for _, sp := range d.specs {
 		attrs = append(attrs, "//"+sp.pkg+":"+sp.name)
 	}
+	if len(d.copyrights) > 0 {
+		c := rule.NewRule(copyrightKind, copyrightName)
+		c.SetAttr("text", d.copyrights)
+		c.SetAttr("visibility", []string{"//visibility:public"})
+		add(c)
+		attrs = append(attrs, ":"+copyrightName)
+	}
 	m := rule.NewRule(metadataKind, name)
 	if existing := findRule(args.File, metadataKind, name); existing != nil {
 		attrs = union(existing.AttrStrings("attributes"), attrs)
@@ -766,7 +780,8 @@ func customKind(id string) *rule.Rule {
 func buildDeclaration(repoRoot, rel string, cfg *licenseConfig) *declaration {
 	files := findLicenseFiles(repoRoot, rel, cfg)
 	if cfg.spdx == detectValue {
-		return &declaration{specs: detectSpecs(repoRoot, rel, cfg, files)}
+		specs, copyrights := detectSpecs(repoRoot, rel, cfg, files)
+		return &declaration{specs: specs, copyrights: copyrights}
 	}
 	d := &declaration{}
 	kind := "@" + metadataModule + "//licenses/spdx:" + cfg.spdx
@@ -786,10 +801,12 @@ func buildDeclaration(repoRoot, rel string, cfg *licenseConfig) *declaration {
 // detectSpecs reads the SPDX ids from the license files. A file with several
 // ids gets one license() per id, since a license() has a single kind. Files
 // that match no standard license are reported and skipped: dependencies are
-// not ours to fail on.
-func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) []licenseSpec {
+// not ours to fail on. The copyright notices of the recognized files are
+// returned too, when the detector reports them.
+func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) ([]licenseSpec, []string) {
 	dir := filepath.Join(repoRoot, filepath.FromSlash(rel))
 	var specs []licenseSpec
+	var copyrights []string
 	for _, f := range files {
 		det, detector, err := detectFile(dir, rel, f.name, cfg)
 		if err != nil {
@@ -800,6 +817,9 @@ func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) 
 			log.Printf("gazelle license: %s does not match a standard license (%s confidence %.1f%%); no license() generated", path.Join(rel, f.name), detector, det.Percent)
 			continue
 		}
+		for _, c := range det.Copyrights {
+			copyrights = appendUnique(copyrights, c)
+		}
 		for _, id := range det.IDs {
 			name := licenseTarget(f.name)
 			if len(det.IDs) > 1 {
@@ -808,7 +828,7 @@ func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) 
 			specs = append(specs, licenseSpec{name: name, pkg: f.pkg, file: f.base, kind: "@" + metadataModule + "//licenses/spdx:" + id})
 		}
 	}
-	return specs
+	return specs, copyrights
 }
 
 const (
