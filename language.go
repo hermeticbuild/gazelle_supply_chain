@@ -594,7 +594,7 @@ func checkDir(dir, rel string, cfg *licenseConfig) error {
 		if err != nil {
 			return err
 		}
-		if !det.Standard {
+		if !det.Confident {
 			if cfg.strict == strictRelaxed {
 				continue
 			}
@@ -696,9 +696,13 @@ func (l *licenseLang) GenerateRules(args language.GenerateArgs) language.Generat
 	// One license() per license file, in the directory of the real file since
 	// license.text takes a single file of its own package. That is not the
 	// declaration's directory when the license file is a symlink.
-	specs, kindIDs := l.specsIn(args.Rel)
-	for _, id := range kindIDs {
-		add(customKind(id))
+	specs := l.specsIn(args.Rel)
+	kinds := map[string]bool{}
+	for _, sp := range specs {
+		if sp.kindID != "" && !kinds[sp.kindName] {
+			kinds[sp.kindName] = true
+			add(customKind(sp))
+		}
 	}
 	for _, sp := range specs {
 		r := rule.NewRule(licenseKind, sp.name)
@@ -764,14 +768,29 @@ type licenseSpec struct {
 	// there, empty when the declaration's directory has none.
 	pkg, file string
 	kind      string
+	// kindID is the LicenseRef- id of a license that has no SPDX target. Its
+	// license_kind, named kindName and called kindFull, lives next to the
+	// license() and kind is a label to it.
+	kindID, kindName, kindFull string
+}
+
+// customSpec fills in the license_kind of a LicenseRef- id. The full name
+// defaults to the id without its prefix.
+func customSpec(sp licenseSpec, id, kindName, full string) licenseSpec {
+	if full == "" {
+		full = strings.TrimPrefix(id, customLicensePrefix)
+	}
+	sp.kindID, sp.kindName, sp.kindFull = id, kindName, full
+	sp.kind = ":" + kindName
+	return sp
 }
 
 // customKind is the license_kind of a LicenseRef- id.
-func customKind(id string) *rule.Rule {
-	r := rule.NewRule(licenseKindKind, generatedPrefix+"kind")
+func customKind(sp licenseSpec) *rule.Rule {
+	r := rule.NewRule(licenseKindKind, sp.kindName)
 	r.SetAttr("visibility", []string{"//visibility:public"})
-	r.SetAttr("identifier", id)
-	r.SetAttr("full_name", strings.TrimPrefix(id, customLicensePrefix))
+	r.SetAttr("identifier", sp.kindID)
+	r.SetAttr("full_name", sp.kindFull)
 	return r
 }
 
@@ -785,15 +804,19 @@ func buildDeclaration(repoRoot, rel string, cfg *licenseConfig) *declaration {
 	}
 	d := &declaration{}
 	kind := "@" + metadataModule + "//licenses/spdx:" + cfg.spdx
-	if strings.HasPrefix(cfg.spdx, customLicensePrefix) {
-		d.kindID = cfg.spdx
-		kind = ":" + generatedPrefix + "kind"
+	custom := strings.HasPrefix(cfg.spdx, customLicensePrefix)
+	mk := func(sp licenseSpec) licenseSpec {
+		if custom {
+			return customSpec(sp, cfg.spdx, generatedPrefix+"kind", "")
+		}
+		sp.kind = kind
+		return sp
 	}
 	for _, f := range files {
-		d.specs = append(d.specs, licenseSpec{name: licenseTarget(f.name), pkg: f.pkg, file: f.base, kind: kind})
+		d.specs = append(d.specs, mk(licenseSpec{name: licenseTarget(f.name), pkg: f.pkg, file: f.base}))
 	}
 	if len(files) == 0 {
-		d.specs = []licenseSpec{{name: licenseTarget(""), pkg: rel, kind: kind}}
+		d.specs = []licenseSpec{mk(licenseSpec{name: licenseTarget(""), pkg: rel})}
 	}
 	return d
 }
@@ -813,8 +836,8 @@ func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) 
 			log.Printf("gazelle license: %s: %v", path.Join(rel, f.name), err)
 			continue
 		}
-		if !det.Standard || len(det.IDs) == 0 {
-			log.Printf("gazelle license: %s does not match a standard license (%s confidence %.1f%%); no license() generated", path.Join(rel, f.name), detector, det.Percent)
+		if !det.Confident || len(det.IDs) == 0 {
+			log.Printf("gazelle license: %s does not match a known license (%s confidence %.1f%%); no license() generated", path.Join(rel, f.name), detector, det.Percent)
 			continue
 		}
 		for _, c := range det.Copyrights {
@@ -823,9 +846,13 @@ func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) 
 		for _, id := range det.IDs {
 			name := licenseTarget(f.name)
 			if len(det.IDs) > 1 {
-				name += "_" + licenseSuffix(id)
+				name += "_" + licenseSuffix(strings.TrimPrefix(id, scancodeCustom))
 			}
-			specs = append(specs, licenseSpec{name: name, pkg: f.pkg, file: f.base, kind: "@" + metadataModule + "//licenses/spdx:" + id})
+			sp := licenseSpec{name: name, pkg: f.pkg, file: f.base, kind: "@" + metadataModule + "//licenses/spdx:" + id}
+			if strings.HasPrefix(id, customLicensePrefix) {
+				sp = customSpec(sp, id, generatedPrefix+"kind_"+licenseSuffix(strings.TrimPrefix(id, scancodeCustom)), det.Names[id])
+			}
+			specs = append(specs, sp)
 		}
 	}
 	return specs, copyrights

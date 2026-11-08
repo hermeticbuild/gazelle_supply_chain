@@ -40,6 +40,10 @@ func scancodeBinary() (string, error) {
 }
 
 type scancodeReport struct {
+	LicenseReferences []struct {
+		ID   string `json:"spdx_license_key"`
+		Name string `json:"name"`
+	} `json:"license_references"`
 	Files []struct {
 		PercentageOfLicenseText float64 `json:"percentage_of_license_text"`
 		Copyrights              []struct {
@@ -71,8 +75,9 @@ var (
 // detectScancode scans text with ScanCode. Every license it finds is
 // returned, including those of a file that holds several. Percent is the
 // lower of the lowest match score and the share of the file ScanCode
-// recognizes as license text, and the text is standard when it reaches
-// minPercent.
+// recognizes as license text. The text is confident when both reach
+// minPercent, and standard when it is also free of licenses that have no SPDX
+// id. Those are returned too, with their names.
 func detectScancode(text []byte, minPercent float64) (Detection, error) {
 	key := sha256.Sum256(text)
 	scancodeMu.Lock()
@@ -106,7 +111,7 @@ func runScancode(text []byte) ([]byte, error) {
 	}
 	out := filepath.Join(dir, "report.json")
 	var stderr bytes.Buffer
-	cmd := exec.Command(bin, "--license", "--copyright", "--quiet", "--processes", "0", "--json", out, filepath.Join(dir, "LICENSE"))
+	cmd := exec.Command(bin, "--license", "--license-references", "--copyright", "--quiet", "--processes", "0", "--json", out, filepath.Join(dir, "LICENSE"))
 	cmd.Stderr = &stderr
 	cmd.Env = append(os.Environ(), "PYTHONWARNINGS=ignore")
 	if err := cmd.Run(); err != nil {
@@ -155,6 +160,15 @@ func parseScancode(data []byte, minPercent float64) (Detection, error) {
 		return d, nil
 	}
 	d.Percent = min(lowest, f.PercentageOfLicenseText)
-	d.Standard = standard && lowest >= minPercent && f.PercentageOfLicenseText >= minPercent
+	d.Confident = lowest >= minPercent && f.PercentageOfLicenseText >= minPercent
+	d.Standard = standard && d.Confident
+	for _, r := range rep.LicenseReferences {
+		if strings.HasPrefix(r.ID, scancodeCustom) && r.Name != "" {
+			if d.Names == nil {
+				d.Names = map[string]string{}
+			}
+			d.Names[r.ID] = r.Name
+		}
+	}
 	return d, nil
 }

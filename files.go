@@ -81,9 +81,6 @@ func findLicenseFiles(repoRoot, rel string, cfg *licenseConfig) []licenseFile {
 // later and must know about them.
 type declaration struct {
 	specs []licenseSpec
-	// kindID is the LicenseRef- id that needs a license_kind next to its
-	// license() targets.
-	kindID string
 	// copyrights are the notices found in the license files, deduplicated.
 	copyrights []string
 }
@@ -105,8 +102,8 @@ func (l *licenseLang) declarationOf(owner string) *declaration {
 }
 
 // specsIn lists, in a stable order, the specs of every declaration whose
-// license() has to live in the directory rel, with the kind ids they need.
-func (l *licenseLang) specsIn(rel string) (specs []licenseSpec, kindIDs []string) {
+// license() has to live in the directory rel.
+func (l *licenseLang) specsIn(rel string) (specs []licenseSpec) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	owners := make([]string, 0, len(l.decls))
@@ -116,16 +113,11 @@ func (l *licenseLang) specsIn(rel string) (specs []licenseSpec, kindIDs []string
 	sort.Strings(owners)
 	for _, o := range owners {
 		d := l.decls[o]
-		here := false
 		for _, sp := range d.specs {
 			if sp.pkg == rel {
 				specs = append(specs, sp)
-				here = true
 			}
 		}
-		if here && d.kindID != "" {
-			kindIDs = append(kindIDs, d.kindID)
-		}
 	}
-	return specs, kindIDs
+	return specs
 }

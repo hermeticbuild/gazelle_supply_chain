@@ -41,9 +41,6 @@ func TestDetectSpecs(t *testing.T) {
 	cfg := &licenseConfig{declared: declared{target: metaLabel, spdx: detectValue}}
 
 	d := buildDeclaration(root, "", cfg)
-	if d.kindID != "" {
-		t.Errorf("unexpected kind id %q", d.kindID)
-	}
 	// LICENSE.txt matches no standard license and is skipped.
 	want := licenseSpec{name: "gazelle_generated_license", file: "LICENSE", kind: "@package_metadata//licenses/spdx:MIT"}
 	if len(d.specs) != 1 || d.specs[0] != want {
@@ -57,12 +54,12 @@ func TestStaticDeclaration(t *testing.T) {
 	write(t, root, "LICENSE.txt", "x")
 
 	d := buildDeclaration(root, "", &licenseConfig{declared: declared{target: metaLabel, spdx: "MIT"}})
-	if d.kindID != "" || len(d.specs) != 2 || d.specs[0].name != "gazelle_generated_license" || d.specs[1].name != "gazelle_generated_license_txt" {
+	if len(d.specs) != 2 || d.specs[0].kindID != "" || d.specs[0].name != "gazelle_generated_license" || d.specs[1].name != "gazelle_generated_license_txt" {
 		t.Errorf("declaration = %+v", d)
 	}
 
 	d = buildDeclaration(root, "", &licenseConfig{declared: declared{target: metaLabel, spdx: "LicenseRef-Acme"}})
-	if d.kindID != "LicenseRef-Acme" || d.specs[0].kind != ":gazelle_generated_kind" {
+	if d.specs[0].kindID != "LicenseRef-Acme" || d.specs[0].kindFull != "Acme" || d.specs[0].kind != ":gazelle_generated_kind" {
 		t.Errorf("custom declaration = %+v", d)
 	}
 

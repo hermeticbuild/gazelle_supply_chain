@@ -33,9 +33,14 @@ func TestParseScancode(t *testing.T) {
 		t.Errorf("a file that is mostly not license text must not be standard: %+v", d)
 	}
 
-	custom := `{"files":[{"percentage_of_license_text":100,"license_detections":[{"license_expression_spdx":"LicenseRef-scancode-proprietary-license","matches":[{"score":100}]}]}]}`
-	if d, _ := parseScancode([]byte(custom), 90); d.Standard {
-		t.Errorf("a license without an SPDX id is not standard: %+v", d)
+	custom := `{"license_references":[{"spdx_license_key":"LicenseRef-scancode-proprietary-license","name":"Proprietary License"}],
+ "files":[{"percentage_of_license_text":100,"license_detections":[{"license_expression_spdx":"LicenseRef-scancode-proprietary-license","matches":[{"score":100}]}]}]}`
+	d, _ = parseScancode([]byte(custom), 90)
+	if d.Standard || !d.Confident || d.Names["LicenseRef-scancode-proprietary-license"] != "Proprietary License" {
+		t.Errorf("a license without an SPDX id is confident, with its name, but not standard: %+v", d)
+	}
+	if d, _ := parseScancode([]byte(custom), 101); d.Confident {
+		t.Errorf("a custom license below the minimum is not confident: %+v", d)
 	}
 
 	if d, err := parseScancode([]byte(`{"files":[{"percentage_of_license_text":0,"license_detections":[]}]}`), 90); err != nil || d.Standard || len(d.IDs) != 0 {
@@ -165,5 +170,33 @@ func TestGenerateCopyrightNotice(t *testing.T) {
 	m := byName(res.Gen, "package_metadata", "package_metadata")
 	if m == nil || !strings.Contains(strings.Join(m.AttrStrings("attributes"), ","), ":gazelle_generated_copyright_notice") {
 		t.Fatalf("package_metadata must reference the copyright_notice: %v", res.Gen)
+	}
+}
+
+func TestGenerateCustomScancodeLicense(t *testing.T) {
+	report := `{"license_references":[{"spdx_license_key":"LicenseRef-scancode-acme-enterprise","name":"Acme Enterprise License"}],
+ "files":[{"percentage_of_license_text":100,"license_detections":[
+  {"license_expression_spdx":"LicenseRef-scancode-acme-enterprise AND MIT","matches":[{"score":100}]}]}]}`
+	fakeScancode(t, report)
+	root := t.TempDir()
+	write(t, root, "LICENSE", "custom license generation test")
+
+	l := NewLanguage()
+	c := config.New()
+	c.RepoRoot = root
+	c.Exts = map[string]interface{}{}
+	l.Configure(c, "", parse(t, "", "# gazelle:license_detector scancode\n# gazelle:license_default //:package_metadata detect\n"))
+	res := l.GenerateRules(language.GenerateArgs{Config: c, Rel: "", File: parse(t, "", "")})
+
+	k := byName(res.Gen, "license_kind", "gazelle_generated_kind_acme_enterprise")
+	if k == nil || k.AttrString("identifier") != "LicenseRef-scancode-acme-enterprise" || k.AttrString("full_name") != "Acme Enterprise License" {
+		t.Fatalf("missing license_kind with the scancode name: %v", res.Gen)
+	}
+	lic := byName(res.Gen, "license", "gazelle_generated_license_acme_enterprise")
+	if lic == nil || lic.AttrString("kind") != ":gazelle_generated_kind_acme_enterprise" {
+		t.Fatalf("the custom license() must use the local kind: %v", res.Gen)
+	}
+	if byName(res.Gen, "license", "gazelle_generated_license_mit") == nil {
+		t.Errorf("the SPDX license of the same file must be kept")
 	}
 }

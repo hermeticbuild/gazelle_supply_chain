@@ -61,6 +61,13 @@ type Detection struct {
 	// Copyrights are the copyright notices found in the text. Only scancode
 	// reports them.
 	Copyrights []string
+	// Confident reports whether the detector is sure of what it found. It
+	// differs from Standard for scancode, which also recognizes licenses
+	// that have no SPDX id: those are Confident but not Standard.
+	Confident bool
+	// Names maps the non-SPDX ids found to their full names, when the
+	// detector knows them.
+	Names map[string]string
 }
 
 // validateConfidence checks a minimum percentage for a detector.
@@ -107,11 +114,15 @@ func Detect(detector string, text []byte, minPercent float64) (Detection, error)
 	}
 	switch detector {
 	case DetectorLicenseClassifier:
-		return detectLicenseClassifier(text, minPercent)
+		d, err := detectLicenseClassifier(text, minPercent)
+		d.Confident = d.Standard
+		return d, err
 	case DetectorScancode:
 		return detectScancode(text, minPercent)
 	}
-	return detectLicenseCheck(text, minPercent), nil
+	d := detectLicenseCheck(text, minPercent)
+	d.Confident = d.Standard
+	return d, nil
 }
 
 func detectLicenseCheck(text []byte, minPercent float64) Detection {
