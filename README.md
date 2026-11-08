@@ -90,12 +90,13 @@ This requires a `go_repository` that writes its metadata before Gazelle runs.
 
 ### Detectors and confidence
 
-Two detectors are available and you pick one:
+Three detectors are available and you pick one. `scancode` is the default and needs its executable (see [below](#the-scancode-detector)); select `licensecheck` or `licenseclassifier` to run without it:
 
 | Detector | How it decides | Default confidence | Dependency |
 |---|---|---|---|
-| `licensecheck` (default) | share of the file's words covered by SPDX license texts | 90 | [github.com/google/licensecheck](https://github.com/google/licensecheck) |
+| `licensecheck` | share of the file's words covered by SPDX license texts | 90 | [github.com/google/licensecheck](https://github.com/google/licensecheck) |
 | `licenseclassifier` | match confidence; the matches must also cover that share of the file's lines | 80 (also the minimum) | [github.com/google/licenseclassifier](https://github.com/google/licenseclassifier) |
+| `scancode` (default) | the lower of the lowest match score of the licenses found and the share of the file that is license text | 90 | [ScanCode Toolkit](https://github.com/aboutcode-org/scancode-toolkit), a Python program (see [below](#the-scancode-detector)) |
 
 ```starlark
 # gazelle:license_detector licenseclassifier
@@ -110,9 +111,32 @@ Both directives take an optional trailing file, relative to the BUILD file, to a
 # gazelle:license_confidence licensecheck 65 LICENSE
 ```
 
-A per-file setting wins over the global one. The confidence used for a file is the one set for the detector that ends up reading it. As flags, quote the pair: `-license_confidence="licensecheck=65 LICENSE"`, `-license_detector="licenseclassifier LICENSE"` (paths relative to the repo root).
+Per-file detectors let a single file use another one, as the BuildBuddy example does. A per-file setting wins over the global one. The confidence used for a file is the one set for the detector that ends up reading it. As flags, quote the pair: `-license_confidence="licensecheck=65 LICENSE"`, `-license_detector="licenseclassifier LICENSE"` (paths relative to the repo root).
 
 Confidence is set per detector, so switching detectors keeps each one's own value. Flags: `-license_detector=<name>` and `-license_confidence=<detector>=<percent>` (repeatable). `licenseclassifier` can't go below 80 because its embedded corpus only reports matches at or above that.
+
+#### The scancode detector
+
+ScanCode has the largest license corpus and extracts every license of a file, expressions such as `MIT AND Apache-2.0` included: for `go.yaml.in/yaml/v3`'s combined `LICENSE` it finds MIT and Apache-2.0 at a score of 100. Licenses it can only name with a `LicenseRef-scancode-*` id are reported but never count as standard. As with the other detectors, text it doesn't recognize (prose, custom clauses) lowers the file's confidence, so such a file needs a lower per-file `license_confidence`, as the yaml/v3 override in `examples/MODULE.bazel` does.
+
+ScanCode is a Python program, so the plugin runs its `scancode` executable: the one next to the Gazelle binary, or the one `$GAZELLE_SCANCODE` points at. `gazelle_tools_with_license` installs it hermetically when given an interpreter, for example the one rules_python provides:
+
+```starlark
+bazel_dep(name = "rules_python", version = "1.7.0")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.12")
+use_repo(python, "python_3_12_host")
+
+gazelle_tools(
+    name = "gazelle_with_license",
+    scancode_python = "@python_3_12_host//:python",
+)
+```
+
+The repository rule creates a venv from that interpreter and installs `scancode_requirements.lock` into it: wheels only, every hash verified, nothing resolved or built at fetch time. The lock is for Python 3.12 and uses `scancode-toolkit-mini`, which has no native extraction dependencies (they lack wheels on some platforms) and is all license detection needs. Regenerate it with `uv pip compile scancode_requirements.in --universal --generate-hashes --python-version 3.12 -o scancode_requirements.lock`, or pass your own with `scancode_requirements`. Without `scancode_python` (and without `$GAZELLE_SCANCODE`), the default detector fails with an error saying so, so set `-license_detector=licensecheck` if you don't install it.
+
+A scan takes a few seconds (ScanCode loads its license index at every start), and each file is scanned once per Gazelle run, so reserve it for the files that need it with the per-file form: `-license_detector="scancode LICENSE"`.
 
 See [examples/](examples/) for a real-world project using strict mode, per-file confidence and `LicenseRef-` declarations.
 

@@ -18,6 +18,13 @@ const (
 	DetectorLicenseClassifier = "licenseclassifier"
 )
 
+// defaultDetector reads license files unless license_detector says otherwise.
+// It is a variable so that tests, which have no scancode, can pin another.
+var defaultDetector = DetectorScancode
+
+// detectorNames lists the detectors for messages.
+const detectorNames = "licensecheck, licenseclassifier or scancode"
+
 // classifierFloor is the confidence below which licenseclassifier's embedded
 // corpus reports nothing; it is fixed when the corpus is built.
 const classifierFloor = 80.0
@@ -27,6 +34,7 @@ const classifierFloor = 80.0
 var defaultConfidence = map[string]float64{
 	DetectorLicenseCheck:      90,
 	DetectorLicenseClassifier: classifierFloor,
+	DetectorScancode:          90,
 }
 
 // Detection is the outcome of matching a license file against known licenses.
@@ -43,7 +51,7 @@ type Detection struct {
 // validateConfidence checks a minimum percentage for a detector.
 func validateConfidence(detector string, percent float64) error {
 	if !validDetector(detector) {
-		return fmt.Errorf("unknown license detector %q (want %s or %s)", detector, DetectorLicenseCheck, DetectorLicenseClassifier)
+		return fmt.Errorf("unknown license detector %q (want %s)", detector, detectorNames)
 	}
 	if percent <= 0 || percent > 100 {
 		return fmt.Errorf("license confidence for %s must be in (0, 100], got %v", detector, percent)
@@ -66,12 +74,15 @@ func validDetector(name string) bool {
 //   - licensecheck: the share of the file's words covered by SPDX license
 //     texts. The copyright holder and year are variable text in the SPDX
 //     templates, so they are ignored.
+//   - scancode: the lowest match score among the licenses ScanCode finds,
+//     which must also be the share of the file it recognizes as license text.
+//     Needs the scancode executable (see scancodeBinary).
 //   - licenseclassifier: the lowest confidence among the license matches. The
 //     matches must also cover minPercent of the file's text lines, so a file
 //     that mixes a standard license with custom terms is not standard.
 func Detect(detector string, text []byte, minPercent float64) (Detection, error) {
 	if detector == "" {
-		detector = DetectorLicenseCheck
+		detector = defaultDetector
 	}
 	if minPercent <= 0 {
 		minPercent = defaultConfidence[detector]
@@ -79,8 +90,11 @@ func Detect(detector string, text []byte, minPercent float64) (Detection, error)
 	if err := validateConfidence(detector, minPercent); err != nil {
 		return Detection{}, err
 	}
-	if detector == DetectorLicenseClassifier {
+	switch detector {
+	case DetectorLicenseClassifier:
 		return detectLicenseClassifier(text, minPercent)
+	case DetectorScancode:
+		return detectScancode(text, minPercent)
 	}
 	return detectLicenseCheck(text, minPercent), nil
 }

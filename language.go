@@ -62,8 +62,9 @@
 // BUILD file) and win over the global setting. A file's confidence is the one
 // set for the detector that ends up reading it.
 //
-// licensecheck (the default, 90) uses the share of the file covered by SPDX
-// texts; licenseclassifier (default and minimum 80) uses its match confidence.
+// scancode (the default, 90) runs the ScanCode Toolkit and uses its match
+// scores; licensecheck (90) uses the share of the file covered by SPDX texts;
+// licenseclassifier (default and minimum 80) uses its match confidence.
 //
 // A declaration whose id starts with LicenseRef- names a custom license that
 // has no SPDX text; its license files are not matched against the license list.
@@ -210,7 +211,7 @@ func (s *subtreeFlag) Set(v string) error {
 func (l *licenseLang) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config) {
 	fs.StringVar(&l.flagDefault, "license_default", "", "default license target for every package, optionally followed by its SPDX id")
 	fs.Var(&l.flagSubtrees, "license_subtree", "dir=label [spdx]: license target for a directory and below (repeatable)")
-	fs.Var(&l.flagDetector, "license_detector", "name [file]: license detector, licensecheck (default) or licenseclassifier, for everything or for one file (repeatable)")
+	fs.Var(&l.flagDetector, "license_detector", "name [file]: license detector, scancode (default), licensecheck or licenseclassifier, for everything or for one file (repeatable)")
 	fs.Var(&l.flagConf, "license_confidence", "detector=percent: minimum confidence for a detector (repeatable)")
 	fs.StringVar(&l.flagFiles, "license_files", "", "license file names to scan, space or comma separated; `default` stands for the standard names")
 	fs.BoolVar(&l.flagFollow, "license_follow_symlinks", true, "follow symlinked license files to the real file")
@@ -292,7 +293,7 @@ type licenseConfig struct {
 	subtrees map[string]declared
 	// strict is how much of the license files' state is enforced.
 	strict strictness
-	// detector selects the license detector; empty means licensecheck.
+	// detector selects the license detector; empty means defaultDetector.
 	detector string
 	// files are the names (globs, case-insensitive) of the license files to
 	// scan; nil selects defaultLicenseFiles.
@@ -499,7 +500,7 @@ func detectFile(dir, rel, name string, cfg *licenseConfig) (Detection, string, e
 		detector = v
 	}
 	if detector == "" {
-		detector = DetectorLicenseCheck
+		detector = defaultDetector
 	}
 	minPercent := cfg.confidence[detector]
 	if v, ok := cfg.fileConfidence[path.Join(rel, name)][detector]; ok {

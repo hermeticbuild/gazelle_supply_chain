@@ -7,6 +7,7 @@ go_library(
         "detect.go",
         "files.go",
         "language.go",
+        "scancode.go",
     ],
     importpath = "github.com/hermeticbuild/gazelle_supply_chain",
     visibility = ["//visibility:public"],
@@ -26,6 +27,8 @@ go_test(
         "detect_test.go",
         "files_test.go",
         "language_test.go",
+        "main_test.go",
+        "scancode_test.go",
     ],
     embed = [":gazelle_supply_chain"],
     deps = [
@@ -51,4 +54,6 @@ exports_files([
     "detect.go",
     "files.go",
     "language.go",
+    "scancode.go",
+    "scancode_requirements.lock",
 ])

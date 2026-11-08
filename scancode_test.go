@@ -1,0 +1,116 @@
+package license
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const scancodeMulti = `{"files":[{"percentage_of_license_text":96.5,"license_detections":[
+ {"license_expression_spdx":"MIT","matches":[{"score":100}]},
+ {"license_expression_spdx":"Apache-2.0 AND MIT","matches":[{"score":98.5},{"score":100}]}]}]}`
+
+func TestParseScancode(t *testing.T) {
+	d, err := parseScancode([]byte(scancodeMulti), 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Standard || d.Percent != 96.5 || strings.Join(d.IDs, ",") != "MIT,Apache-2.0" {
+		t.Fatalf("every license of the file must be extracted: %+v", d)
+	}
+
+	d, _ = parseScancode([]byte(scancodeMulti), 99)
+	if d.Standard {
+		t.Errorf("a score below the minimum must not be standard: %+v", d)
+	}
+
+	low := `{"files":[{"percentage_of_license_text":60,"license_detections":[{"license_expression_spdx":"MIT","matches":[{"score":100}]}]}]}`
+	if d, _ := parseScancode([]byte(low), 90); d.Standard || len(d.IDs) != 1 {
+		t.Errorf("a file that is mostly not license text must not be standard: %+v", d)
+	}
+
+	custom := `{"files":[{"percentage_of_license_text":100,"license_detections":[{"license_expression_spdx":"LicenseRef-scancode-proprietary-license","matches":[{"score":100}]}]}]}`
+	if d, _ := parseScancode([]byte(custom), 90); d.Standard {
+		t.Errorf("a license without an SPDX id is not standard: %+v", d)
+	}
+
+	if d, err := parseScancode([]byte(`{"files":[{"percentage_of_license_text":0,"license_detections":[]}]}`), 90); err != nil || d.Standard || len(d.IDs) != 0 {
+		t.Errorf("no license: %+v, %v", d, err)
+	}
+	if _, err := parseScancode([]byte("not json"), 90); err == nil {
+		t.Error("an unreadable report must fail")
+	}
+}
+
+// fakeScancode installs a scancode stand-in that writes report to the file
+// named by --json.
+func fakeScancode(t *testing.T, report string) {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, dir, "report.json", report)
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --json ]; then cp '" + filepath.Join(dir, "report.json") + "' \"$2\"; fi\n  shift\ndone\n"
+	if err := os.WriteFile(filepath.Join(dir, "scancode"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(scancodeEnv, filepath.Join(dir, "scancode"))
+}
+
+func TestDetectScancode(t *testing.T) {
+	fakeScancode(t, scancodeMulti)
+	d, err := Detect(DetectorScancode, []byte(mitText), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Standard || len(d.IDs) != 2 {
+		t.Fatalf("got %+v", d)
+	}
+}
+
+func TestScancodeNeedsTheExecutable(t *testing.T) {
+	t.Setenv(scancodeEnv, "")
+	if _, err := Detect(DetectorScancode, []byte("never scanned "+t.Name()), 0); err == nil || !strings.Contains(err.Error(), scancodeEnv) {
+		t.Fatalf("want an error naming $%s, got %v", scancodeEnv, err)
+	}
+}
+
+func TestScancodeSelectableAsDetector(t *testing.T) {
+	if _, _, err := parseDetector("scancode LICENSE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateConfidence(DetectorScancode, 70); err != nil {
+		t.Errorf("scancode has no confidence floor: %v", err)
+	}
+}
+
+func TestScancodeRunsOncePerContent(t *testing.T) {
+	dir := t.TempDir()
+	count := filepath.Join(dir, "count")
+	script := "#!/bin/sh\necho x >> '" + count + "'\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --json ]; then cp '" + filepath.Join(dir, "r.json") + "' \"$2\"; fi\n  shift\ndone\n"
+	write(t, dir, "r.json", scancodeMulti)
+	if err := os.WriteFile(filepath.Join(dir, "scancode"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(scancodeEnv, filepath.Join(dir, "scancode"))
+	text := []byte("unique text for the cache test " + t.Name())
+	for i := 0; i < 3; i++ {
+		if _, err := Detect(DetectorScancode, text, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, _ := os.ReadFile(count)
+	if n := strings.Count(string(runs), "x"); n != 1 {
+		t.Fatalf("scancode ran %d times for one content, want 1", n)
+	}
+}
+
+func TestScancodeIsTheDefaultDetector(t *testing.T) {
+	// TestMain pins another detector for the other tests.
+	defaultDetector = DetectorScancode
+	defer func() { defaultDetector = DetectorLicenseCheck }()
+	fakeScancode(t, scancodeMulti)
+	d, err := Detect("", []byte("default detector test"), 0)
+	if err != nil || len(d.IDs) != 2 {
+		t.Fatalf("an empty detector must select scancode: %+v, %v", d, err)
+	}
+}

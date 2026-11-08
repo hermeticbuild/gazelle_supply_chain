@@ -1,6 +1,7 @@
 module(name = "gazelle_supply_chain_example")
 
 bazel_dep(name = "rules_go", version = "0.60.0")
+bazel_dep(name = "rules_python", version = "1.7.0")
 bazel_dep(name = "gazelle", version = "2.0.0-beta.2")
 
 # go_repository must write its package metadata before running Gazelle. Until
@@ -65,7 +66,9 @@ go_deps.gazelle_default_attributes(
 )
 
 # go.yaml.in/yaml/v3 has one LICENSE file that holds MIT and Apache-2.0 plus
-# explanatory prose. licensecheck covers it at ~85%, below its 90% default.
+# explanatory prose. The scancode detector extracts both licenses from the one
+# file at a 100 score, but only ~79% of the file is license text, below its 90
+# default, so lower the confidence for that file.
 # Only a few files (apic.go, emitterc.go, parserc.go, readerc.go, scannerc.go,
 # writerc.go, yamlh.go, yamlprivateh.go) are MIT, ported from libyaml; the rest
 # is Apache-2.0. The patch below, applied after Gazelle, moves those files into
@@ -75,7 +78,8 @@ go_deps.gazelle_default_attributes(
 go_deps.gazelle_override(
     build_extra_args = [
         "-license_default=//_gazelle_generated:package_metadata detect",
-        "-license_confidence=licensecheck=80 LICENSE",
+        "-license_detector=scancode LICENSE",
+        "-license_confidence=scancode=75 LICENSE",
         "-license_strict",
     ],
     path = "go.yaml.in/yaml/v3",
@@ -88,14 +92,14 @@ go_deps.module_override(
 
 # sigs.k8s.io/yaml vendors forks of go-yaml in goyaml.v2/ with their own LICENSE,
 # and another in goyaml.v3/, both of which strict mode wants declared. The v3
-# license text holds MIT and Apache-2.0 plus prose and only reaches 85% with
-# licensecheck, below its 90% default, so lower it for that file.
+# license text holds MIT and Apache-2.0 plus prose, so only ~79% of it is license
+# text for scancode, below its 90% default: lower it for that file.
 go_deps.gazelle_override(
     build_extra_args = [
         "-license_default=//_gazelle_generated:package_metadata detect",
         "-license_subtree=goyaml.v2=//goyaml.v2:package_metadata detect",
         "-license_subtree=goyaml.v3=//goyaml.v3:package_metadata detect",
-        "-license_confidence=licensecheck=80 goyaml.v3/LICENSE",
+        "-license_confidence=scancode=75 goyaml.v3/LICENSE",
         "-license_strict",
     ],
     path = "sigs.k8s.io/yaml",
@@ -142,13 +146,16 @@ go_deps.gazelle_override(
 #   -license_subtree  - dir=label, a different license for a directory and below
 # -license_strict makes Gazelle fail on a LICENSE file that is undeclared or
 # that doesn't match its declared SPDX id. BuildBuddy's root LICENSE is MIT plus
-# a carve-out for enterprise/, which only matches MIT at ~67%, hence the lower
-# licensecheck confidence, applied to that one file. enterprise/LICENSE has no
+# a carve-out for enterprise/. scancode reports the carve-out as a separate
+# commercial license, so that file is not a standard one; licensecheck only
+# matches it as MIT at ~67%, hence its lower confidence, applied to that one
+# file. enterprise/LICENSE has no
 # SPDX text, so its declaration uses a LicenseRef- id.
 go_deps.gazelle_override(
     build_extra_args = [
         "-lang=license",
         "-license_strict",
+        "-license_detector=licensecheck LICENSE",
         "-license_confidence=licensecheck=65 LICENSE",
         "-license_default=//_gazelle_generated:package_metadata MIT",
         "-license_subtree=enterprise=//enterprise:package_metadata LicenseRef-BuildBuddy-Enterprise",
@@ -185,7 +192,16 @@ use_repo(
 # Replace that repo with one built from the same Gazelle plus the license plugin.
 gazelle_tools = use_repo_rule("@gazelle_supply_chain//:tools_repo.bzl", "gazelle_tools_with_license")
 
-gazelle_tools(name = "gazelle_with_license")
+# The scancode detector is a Python program: this interpreter (hermetic, from
+# rules_python) hosts a venv built from the hash-locked requirements.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.12")
+use_repo(python, "python_3_12_host")
+
+gazelle_tools(
+    name = "gazelle_with_license",
+    scancode_python = "@python_3_12_host//:python",
+)
 
 non_module_deps = use_extension("@gazelle//internal/bzlmod:non_module_deps.bzl", "non_module_deps")
 

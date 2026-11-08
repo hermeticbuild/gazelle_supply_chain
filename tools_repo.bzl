@@ -9,6 +9,12 @@ directives.
 The binaries are built with the host `go` (the same constraint the stock
 tools repo has), using `go build -overlay` so the plugin and the language list
 are injected into the Gazelle module without modifying it.
+
+The optional `scancode` detector runs the ScanCode Toolkit. When
+`scancode_python` points at a hermetic interpreter (for example rules_python's
+`@python_3_12_host//:python`), the rule builds a venv from the hash-locked
+`scancode_requirements.lock` (wheels only, every hash verified) and installs a
+`bin/scancode` wrapper next to the Gazelle binary, where the plugin finds it.
 """
 
 _BUILD = """\
@@ -19,6 +25,8 @@ filegroup(name = "fetch_repo", srcs = ["bin/fetch_repo"])
 filegroup(name = "gazelle", srcs = ["bin/gazelle"])
 
 filegroup(name = "generate_repo_config", srcs = ["bin/generate_repo_config"])
+
+filegroup(name = "scancode", srcs = glob(["bin/scancode"]))
 
 exports_files(["ROOT"])
 """
@@ -88,6 +96,26 @@ func init() {
 }
 """
 
+def _install_scancode(ctx):
+    python = ctx.path(ctx.attr.scancode_python)
+    lock = ctx.path(ctx.attr.scancode_requirements)
+    ctx.watch(lock)
+    venv = ctx.path("scancode_venv")
+    env = {"PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    for args in [
+        [str(python), "-m", "venv", str(venv)],
+        # --only-binary and --require-hashes: nothing is built or unpinned.
+        [str(venv.get_child("bin", "python")), "-m", "pip", "install", "--quiet", "--only-binary=:all:", "--require-hashes", "--no-deps", "-r", str(lock)],
+    ]:
+        result = ctx.execute(args, environment = env)
+        if result.return_code:
+            fail("failed to set up scancode (%s): %s" % (" ".join(args[:3]), result.stderr))
+    ctx.file(
+        "bin/scancode",
+        "#!/bin/sh\nexec '%s' \"$@\"\n" % venv.get_child("bin", "scancode"),
+        executable = True,
+    )
+
 def _impl(ctx):
     go = ctx.which("go")
     if not go:
@@ -101,9 +129,11 @@ def _impl(ctx):
     plugin = ctx.path(Label("//:language.go"))
     detect = ctx.path(Label("//:detect.go"))
     files = ctx.path(Label("//:files.go"))
+    scancode = ctx.path(Label("//:scancode.go"))
     ctx.watch(plugin)
     ctx.watch(detect)
     ctx.watch(files)
+    ctx.watch(scancode)
 
     # The plugin needs licensecheck, which Gazelle's go.mod doesn't list, so
     # build with an extended copy of the module files; -mod=mod bypasses
@@ -137,6 +167,7 @@ def _impl(ctx):
         gazelle_dir + "/language/license/language.go": str(plugin),
         gazelle_dir + "/language/license/detect.go": str(detect),
         gazelle_dir + "/language/license/files.go": str(files),
+        gazelle_dir + "/language/license/scancode.go": str(scancode),
     }}))
 
     for tool in ["gazelle", "fetch_repo", "generate_repo_config"]:
@@ -159,11 +190,25 @@ def _impl(ctx):
         if result.return_code:
             fail("failed to build %s: %s" % (tool, result.stderr))
 
+    if ctx.attr.scancode_python:
+        _install_scancode(ctx)
+
     ctx.file("BUILD.bazel", _BUILD)
     ctx.file("ROOT", "")
 
 gazelle_tools_with_license = repository_rule(
     _impl,
+    attrs = {
+        "scancode_python": attr.label(
+            allow_single_file = True,
+            doc = "A hermetic Python interpreter (3.12 for the default lock) that hosts scancode. Without it the scancode detector is unavailable.",
+        ),
+        "scancode_requirements": attr.label(
+            allow_single_file = True,
+            default = Label("//:scancode_requirements.lock"),
+            doc = "Hash-locked requirements for scancode; regenerate with uv pip compile --universal --generate-hashes.",
+        ),
+    },
     environ = ["PATH", "GOPROXY", "GOCACHE", "GOPATH"],
     doc = "Builds a Gazelle (go, proto, visibility, license) in the layout go_repository expects.",
 )
