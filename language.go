@@ -80,6 +80,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bazelbuild/bazel-gazelle/config"
 	"github.com/bazelbuild/bazel-gazelle/language"
@@ -122,6 +123,12 @@ type licenseLang struct {
 
 	mu    sync.Mutex
 	decls map[string]*declaration
+
+	// declared is set once a license_default or license_subtree is given, by
+	// flag or directive. Until then nothing is checked: the plugin may run in
+	// repositories that never asked for it (go_repository runs one Gazelle for
+	// all the Go modules of a build, including those of other modules).
+	declared atomic.Bool
 }
 
 // confFlag collects repeated -license_confidence="percent [file]" values.
@@ -184,6 +191,7 @@ func (l *licenseLang) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Conf
 
 func (l *licenseLang) CheckFlags(fs *flag.FlagSet, c *config.Config) error {
 	cfg := &licenseConfig{strict: l.flagStrict.level, noSymlinks: !l.flagFollow}
+	l.declared.Store(l.flagDefault != "" || len(l.flagSubtrees) > 0)
 	if l.flagFiles != "" {
 		cfg.files = parseFiles(l.flagFiles)
 	}
@@ -300,6 +308,7 @@ func (l *licenseLang) Configure(c *config.Config, rel string, f *rule.File) {
 		for _, d := range f.Directives {
 			switch d.Key {
 			case directive:
+				l.declared.Store(true)
 				cfg.declared = parseDeclared(d.Value)
 				cfg.owner = rel
 				cfg.explicit = cfg.target != ""
@@ -336,6 +345,7 @@ func (l *licenseLang) Configure(c *config.Config, rel string, f *rule.File) {
 				if len(fields) < 2 || len(fields) > 3 {
 					continue
 				}
+				l.declared.Store(true)
 				subtrees := make(map[string]declared, len(cfg.subtrees)+1)
 				for k, v := range cfg.subtrees {
 					subtrees[k] = v
@@ -367,7 +377,7 @@ func (l *licenseLang) Configure(c *config.Config, rel string, f *rule.File) {
 			l.register(rel, buildDeclaration(c.RepoRoot, rel, &cfg))
 		}
 	}
-	if cfg.strict != strictOff && c.RepoRoot != "" {
+	if cfg.strict != strictOff && c.RepoRoot != "" && l.declared.Load() {
 		if err := checkDir(filepath.Join(c.RepoRoot, filepath.FromSlash(rel)), rel, &cfg); err != nil {
 			log.Fatalf("gazelle license: %v", err)
 		}

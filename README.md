@@ -36,6 +36,8 @@ A Gazelle extension for supply-chain metadata in Bazel, powered by the
 
 ## Strict mode
 
+Nothing is checked or generated until a declaration is made, with `license_default` or `license_subtree` (flag or directive). A repository that never asked for the plugin is left alone, which matters when one Gazelle serves several modules: `go_repository` runs the same binary for the Go modules of every module of a build, and only the root module can pass it flags.
+
 `license_strict` has three levels, set with the directive (for a directory and below) or the `-license_strict` flag:
 
 | Level | Directive / flag | Behavior |

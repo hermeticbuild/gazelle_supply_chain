@@ -194,3 +194,63 @@ func TestLicenseSuffix(t *testing.T) {
 		}
 	}
 }
+
+// Nothing is checked in a repository that declares no license: go_repository
+// runs the same Gazelle for the Go modules of every module of the build.
+func TestNothingIsCheckedWithoutADeclaration(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "LICENSE", "Do what Initech says.\n")
+	l := NewLanguage().(*licenseLang)
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	l.RegisterFlags(fs, "fix", config.New())
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	c := config.New()
+	c.RepoRoot = root
+	c.Exts = map[string]interface{}{}
+	if err := l.CheckFlags(fs, c); err != nil {
+		t.Fatal(err)
+	}
+	// Strict by default, but no declaration: this must not exit.
+	l.Configure(c, "", nil)
+	if res := l.GenerateRules(language.GenerateArgs{Config: c, Rel: ""}); len(res.Gen) != 0 {
+		t.Errorf("nothing must be generated: %+v", res.Gen)
+	}
+}
+
+func TestADeclarationByFlagTurnsTheChecksOn(t *testing.T) {
+	l := NewLanguage().(*licenseLang)
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	l.RegisterFlags(fs, "fix", config.New())
+	if err := fs.Parse([]string{"-license_default=//_gazelle_generated:package_metadata detect"}); err != nil {
+		t.Fatal(err)
+	}
+	c := config.New()
+	c.Exts = map[string]interface{}{}
+	if err := l.CheckFlags(fs, c); err != nil {
+		t.Fatal(err)
+	}
+	if !l.declared.Load() {
+		t.Error("a -license_default flag is a declaration")
+	}
+}
+
+func TestADeclarationByDirectiveTurnsTheChecksOn(t *testing.T) {
+	for _, directive := range []string{"license_default //:mit MIT", "license_subtree sub //:mit MIT"} {
+		l := NewLanguage().(*licenseLang)
+		c := config.New()
+		c.Exts = map[string]interface{}{}
+		l.Configure(c, "", parse(t, "", "# gazelle:"+directive+"\n"))
+		if !l.declared.Load() {
+			t.Errorf("%q is a declaration", directive)
+		}
+	}
+	l := NewLanguage().(*licenseLang)
+	c := config.New()
+	c.Exts = map[string]interface{}{}
+	l.Configure(c, "", parse(t, "", "# gazelle:license_confidence 95\n"))
+	if l.declared.Load() {
+		t.Error("a confidence setting is not a declaration")
+	}
+}
