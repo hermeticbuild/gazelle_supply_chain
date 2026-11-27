@@ -8,16 +8,16 @@ generated package with the license of the subtree it lives in.
 ## How it works
 
 1. `go_deps.from_file` imports `github.com/buildbuddy-io/buildbuddy` from `go.mod`.
-2. `go_deps.gazelle_override` runs Gazelle with only the license language
-   (`-lang=license`) and these flags, so BuildBuddy's own BUILD files are kept and
+2. `go_deps.gazelle_override` runs Gazelle with only the supply_chain language
+   (`-lang=supply_chain`) and these flags, so BuildBuddy's own BUILD files are kept and
    just get one `package(default_applicable_licenses = ...)` call appended:
    - `-license_default="//_gazelle_generated:package_metadata MIT"`
    - `-license_subtree="enterprise=//enterprise:package_metadata LicenseRef-BuildBuddy-Enterprise"`
-   - `-license_strict` with `-license_confidence="licensecheck=65 LICENSE"` (only for the root LICENSE): Gazelle fails if a
-     LICENSE file is undeclared or doesn't contain the declared SPDX id. The root
-     LICENSE is MIT plus a carve-out for `enterprise/`, which only matches MIT at
-     about 67%; `enterprise/LICENSE` is custom, so it is declared with a
-     `LicenseRef-` id.
+   - `-license_strict`: Gazelle fails if a LICENSE file is undeclared or doesn't
+     contain the declared SPDX id. The root LICENSE is MIT plus a carve-out for
+     `enterprise/`, which ScanCode reports as separate licenses next to MIT, so
+     the declared MIT is confirmed; `enterprise/LICENSE` is custom, so it is
+     declared with a `LicenseRef-` id.
 
    Flags are used instead of `build_directives` because `go_repository` writes
    directives over the root BUILD file.

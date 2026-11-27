@@ -27,7 +27,7 @@
      importpath = "go.yaml.in/yaml/v3",
      importpath_aliases = ["go.yaml.in/yaml"],
      visibility = ["//visibility:public"],
-@@ -54,3 +49,33 @@
+@@ -54,3 +49,47 @@
      text = "LICENSE",
      visibility = ["//visibility:public"],
  )
@@ -50,14 +50,28 @@
 +    package_metadata = [":mit_metadata"],
 +)
 +
++license(
++    name = "apache_license",
++    expression = "Apache-2.0",
++    text = "LICENSE",
++    visibility = ["//visibility:public"],
++)
++
++license(
++    name = "mit_license",
++    expression = "MIT",
++    text = "LICENSE",
++    visibility = ["//visibility:public"],
++)
++
 +package_metadata(
 +    name = "apache_metadata",
-+    attributes = [":gazelle_generated_license_apache_2_0"],
++    attributes = [":apache_license"],
 +    purl = "pkg:golang/go.yaml.in/yaml/v3@v3.0.5",
 +)
 +
 +package_metadata(
 +    name = "mit_metadata",
-+    attributes = [":gazelle_generated_license_mit"],
++    attributes = [":mit_license"],
 +    purl = "pkg:golang/go.yaml.in/yaml/v3@v3.0.5#mit",
 +)

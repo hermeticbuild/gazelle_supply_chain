@@ -32,25 +32,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `
 
-func TestDetectIgnoresCopyrightHolder(t *testing.T) {
-	for _, holder := range []string{"Jane Doe", "ACME Corp, Inc.", "2010-2025 Someone Else <x@y.z>"} {
-		text := strings.Replace(mitText, "2024 Jane Doe and contributors", holder, 1)
-		d, err := Detect(DetectorLicenseCheck, []byte(text), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !d.Standard || len(d.IDs) != 1 || d.IDs[0] != "MIT" {
-			t.Errorf("%q: got %+v", holder, d)
-		}
-	}
-}
-
 func TestDetectRejectsCustomText(t *testing.T) {
-	d, err := Detect(DetectorLicenseCheck, []byte("This software may only be used on Tuesdays by employees of Initech.\n"), 0)
+	d, err := Detect([]byte("This software may only be used on Tuesdays by employees of Initech.\n"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Standard || len(d.IDs) != 0 {
+	if d.Confident || len(d.IDs) != 0 {
 		t.Fatalf("got %+v", d)
 	}
 }
@@ -136,46 +123,22 @@ func TestParseDeclared(t *testing.T) {
 	}
 }
 
-func TestDetectLicenseClassifier(t *testing.T) {
-	text := strings.Replace(mitText, "2024 Jane Doe and contributors", "ACME Corp", 1)
-	d, err := Detect(DetectorLicenseClassifier, []byte(text), 0)
-	if err != nil {
-		t.Fatal(err)
+func TestDetectConfidenceLimits(t *testing.T) {
+	if _, err := Detect([]byte(mitText), 101); err == nil {
+		t.Error("a confidence above 100 should be rejected")
 	}
-	if !d.Standard || len(d.IDs) != 1 || d.IDs[0] != "MIT" {
-		t.Fatalf("got %+v", d)
-	}
-
-	// A standard license followed by custom terms is not a standard file.
-	mixed := text + "\n" + strings.Repeat("Enterprise features may only be used with a paid subscription from Initech.\n", 12)
-	d, err = Detect(DetectorLicenseClassifier, []byte(mixed), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.Standard {
-		t.Fatalf("mixed file reported standard: %+v", d)
-	}
-
-	d, err = Detect(DetectorLicenseClassifier, []byte("This software may only be used on Tuesdays by employees of Initech.\n"), 0)
-	if err != nil || d.Standard || len(d.IDs) != 0 {
+	d, err := Detect([]byte(mitText), 0)
+	if err != nil || !d.Confident || len(d.IDs) != 1 || d.IDs[0] != "MIT" || d.Expression != "MIT" {
 		t.Fatalf("got %+v, %v", d, err)
 	}
-}
-
-func TestDetectConfidenceLimits(t *testing.T) {
-	if _, err := Detect(DetectorLicenseClassifier, []byte(mitText), 50); err == nil {
-		t.Fatal("licenseclassifier below its floor should be rejected")
+	// A bar above what the file reaches turns a match into a miss.
+	mixed := mitText + "Terms of Initech.\n"
+	d, err = Detect([]byte(mixed), 0)
+	if err != nil || d.Confident {
+		t.Fatalf("a file ScanCode only half recognizes must not be confident: %+v, %v", d, err)
 	}
-	if _, err := Detect("nope", []byte(mitText), 0); err == nil {
-		t.Fatal("unknown detector should be rejected")
-	}
-	// A bar above what the file reaches turns a standard match into a miss.
-	d, err := Detect(DetectorLicenseCheck, []byte(mitText), 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.Percent >= 100 && !d.Standard {
-		t.Fatalf("got %+v", d)
+	if d, err = Detect([]byte(mixed), 50); err != nil || !d.Confident {
+		t.Fatalf("a lower bar must accept it: %+v, %v", d, err)
 	}
 }
 
@@ -187,39 +150,14 @@ func TestCheckDirPerFileConfidence(t *testing.T) {
 	if err := checkDir(root, "", &cfg); err == nil {
 		t.Fatal("expected the default confidence to reject a mixed file")
 	}
-	cfg.fileConfidence = map[string]map[string]float64{"LICENSE": {DetectorLicenseCheck: 50}}
+	cfg.fileConfidence = map[string]float64{"LICENSE": 50}
 	if err := checkDir(root, "", &cfg); err != nil {
 		t.Fatalf("per-file override should accept it: %v", err)
 	}
 	// An override for another file must not apply.
-	cfg.fileConfidence = map[string]map[string]float64{"OTHER": {DetectorLicenseCheck: 50}}
+	cfg.fileConfidence = map[string]float64{"OTHER": 50}
 	if err := checkDir(root, "", &cfg); err == nil {
 		t.Fatal("override for another file must not apply")
-	}
-}
-
-func TestCheckDirPerFileDetector(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "LICENSE", mitText)
-	write(t, root, "COPYING", mitText)
-	cfg := licenseConfig{
-		declared:     declared{target: "//:mit", spdx: "MIT"},
-		explicit:     true,
-		fileDetector: map[string]string{"COPYING": DetectorLicenseClassifier},
-		// Reachable only by licensecheck: the classifier floor rejects 50.
-		fileConfidence: map[string]map[string]float64{"LICENSE": {DetectorLicenseCheck: 50}},
-	}
-	if err := checkDir(root, "", &cfg); err != nil {
-		t.Fatal(err)
-	}
-	cfg.fileConfidence = map[string]map[string]float64{"COPYING": {DetectorLicenseCheck: 50}}
-	if err := checkDir(root, "", &cfg); err != nil {
-		t.Fatalf("confidence for a detector the file doesn't use must be ignored: %v", err)
-	}
-	cfg.fileDetector = map[string]string{"COPYING": DetectorLicenseClassifier}
-	cfg.fileConfidence = map[string]map[string]float64{"COPYING": {DetectorLicenseClassifier: 50}}
-	if err := checkDir(root, "", &cfg); err == nil {
-		t.Fatal("classifier confidence below its floor should error")
 	}
 }
 

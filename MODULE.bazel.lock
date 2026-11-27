@@ -495,54 +495,14 @@
     "@@gazelle+//:extensions.bzl%go_deps": {
       "required_mod_files_v1": [
         {
-          "importpath": "github.com/bazelbuild/bazel-gazelle",
-          "sha256": "855449730b5762abc30313420d584458603973b081d10d81ce3c94a33f26ab19",
-          "version": "v0.47.0"
-        },
-        {
-          "importpath": "github.com/google/licensecheck",
-          "sha256": "d5ad0a9230e2416036a0a2a8b8402645374d7df32c2ba742105e0b729fc2d100",
-          "version": "v0.3.1"
-        },
-        {
-          "importpath": "github.com/google/licenseclassifier/v2",
-          "sha256": "fdb21bebab3ce2f7e7d960d8c7595a96595d5d9f9214a04e9da44e30daa23265",
-          "version": "v2.0.0"
+          "importpath": "github.com/bazel-contrib/bazel-gazelle/v2",
+          "sha256": "07bf6292ce307261f66bba080ce021f635c56e8d9cbf6cfac46548d6d41b4ea2",
+          "version": "v2.0.0-beta.1"
         },
         {
           "importpath": "github.com/bazelbuild/buildtools",
           "sha256": "85e60cfccacc5e14a84b15b4187fb2b23e8a1ad87207465c2587644330f500a1",
           "version": "v0.0.0-20250930140053-2eb4fccefb52"
-        },
-        {
-          "importpath": "github.com/davecgh/go-spew",
-          "sha256": "bcb29393251237b79a17b6c19bf29134f43e8f438c3198988fcd461a1cdf05cc",
-          "version": "v1.1.1"
-        },
-        {
-          "importpath": "github.com/sergi/go-diff",
-          "sha256": "20e6ecdff77b84693835b978b8a16f6c22b7855962b234103d5eb74818be441f",
-          "version": "v1.1.0"
-        },
-        {
-          "importpath": "golang.org/x/mod",
-          "sha256": "5c4ac0310a25330757039ccf3a98e75fefdbcb7d444ddd049230003a44945bde",
-          "version": "v0.20.0"
-        },
-        {
-          "importpath": "golang.org/x/sys",
-          "sha256": "d227b325f621f4ebe28d39ba773ea99b870f393b7c09c34592c365b16dd560de",
-          "version": "v0.28.0"
-        },
-        {
-          "importpath": "golang.org/x/tools/go/vcs",
-          "sha256": "51d8a765cfab38341546dd91b51fad7b792f0ae0306ba8b7212b2c1d5ba76704",
-          "version": "v0.1.0-deprecated"
-        },
-        {
-          "importpath": "github.com/bazel-contrib/bazel-gazelle/v2",
-          "sha256": "07bf6292ce307261f66bba080ce021f635c56e8d9cbf6cfac46548d6d41b4ea2",
-          "version": "v2.0.0-beta.1"
         },
         {
           "importpath": "github.com/bazelbuild/rules_go",
@@ -588,6 +548,11 @@
           "importpath": "golang.org/x/tools",
           "sha256": "97e383f8a7bf8c22b7c80082a18e6421e5985869a3acc3c1c072c9750cc1ee45",
           "version": "v0.30.0"
+        },
+        {
+          "importpath": "golang.org/x/tools/go/vcs",
+          "sha256": "51d8a765cfab38341546dd91b51fad7b792f0ae0306ba8b7212b2c1d5ba76704",
+          "version": "v0.1.0-deprecated"
         },
         {
           "importpath": "google.golang.org/protobuf",
@@ -693,6 +658,41 @@
           "importpath": "golang.org/x/text",
           "sha256": "178b8e330288183eabcb6e776a3f01099b5926661fc866b750acec7cb8402dc2",
           "version": "v0.26.0"
+        },
+        {
+          "importpath": "github.com/bazelbuild/bazel-gazelle",
+          "sha256": "855449730b5762abc30313420d584458603973b081d10d81ce3c94a33f26ab19",
+          "version": "v0.47.0"
+        },
+        {
+          "importpath": "github.com/google/licensecheck",
+          "sha256": "d5ad0a9230e2416036a0a2a8b8402645374d7df32c2ba742105e0b729fc2d100",
+          "version": "v0.3.1"
+        },
+        {
+          "importpath": "github.com/google/licenseclassifier/v2",
+          "sha256": "fdb21bebab3ce2f7e7d960d8c7595a96595d5d9f9214a04e9da44e30daa23265",
+          "version": "v2.0.0"
+        },
+        {
+          "importpath": "github.com/davecgh/go-spew",
+          "sha256": "bcb29393251237b79a17b6c19bf29134f43e8f438c3198988fcd461a1cdf05cc",
+          "version": "v1.1.1"
+        },
+        {
+          "importpath": "github.com/sergi/go-diff",
+          "sha256": "20e6ecdff77b84693835b978b8a16f6c22b7855962b234103d5eb74818be441f",
+          "version": "v1.1.0"
+        },
+        {
+          "importpath": "golang.org/x/mod",
+          "sha256": "5c4ac0310a25330757039ccf3a98e75fefdbcb7d444ddd049230003a44945bde",
+          "version": "v0.20.0"
+        },
+        {
+          "importpath": "golang.org/x/sys",
+          "sha256": "d227b325f621f4ebe28d39ba773ea99b870f393b7c09c34592c365b16dd560de",
+          "version": "v0.28.0"
         },
         {
           "importpath": "cloud.google.com/go",

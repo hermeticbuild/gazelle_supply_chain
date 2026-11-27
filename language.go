@@ -20,7 +20,7 @@
 // The same settings can be given as flags, which is how to append tags to the
 // existing BUILD files of a go_repository without rewriting its root BUILD file:
 //
-//	gazelle -lang=license -license_default=//:mit -license_subtree=enterprise=//ent:meta
+//	gazelle -lang=supply_chain -license_default=//:mit -license_subtree=enterprise=//ent:meta
 //
 // A target may be followed by the SPDX identifier it stands for, for example
 // `# gazelle:license_default //:mit MIT`.
@@ -49,22 +49,16 @@
 //
 //	# gazelle:license_files default NOTICE LICENSE-*
 //
-// The detector that reads the license files and the confidence it needs are
-// configurable, each on its own directive (or flag):
+// License files are read with the ScanCode Toolkit. The confidence it needs
+// (default 90) is configurable, globally or for one file:
 //
-//	# gazelle:license_detector licenseclassifier
-//	# gazelle:license_confidence licensecheck 95
-//	# gazelle:license_confidence licenseclassifier 85
-//	# gazelle:license_confidence licensecheck 65 LICENSE
-//	# gazelle:license_detector licenseclassifier enterprise/LICENSE
+//	# gazelle:license_confidence 95
+//	# gazelle:license_confidence 65 LICENSE
 //
-// The forms ending in a file apply to that file only (a path relative to the
-// BUILD file) and win over the global setting. A file's confidence is the one
-// set for the detector that ends up reading it.
-//
-// scancode (the default when available, 90) runs the ScanCode Toolkit and uses its match
-// scores; licensecheck (90) uses the share of the file covered by SPDX texts;
-// licenseclassifier (default and minimum 80) uses its match confidence.
+// The form ending in a file applies to that file only (a path relative to the
+// BUILD file) and wins over the global setting. The confidence is the lower of
+// the lowest match score ScanCode reports and the share of the file it
+// recognizes as license text.
 //
 // A declaration whose id starts with LicenseRef- names a custom license that
 // has no SPDX text; its license files are not matched against the license list.
@@ -81,6 +75,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,13 +87,12 @@ import (
 )
 
 const (
-	languageName = "license"
+	languageName = "supply_chain"
 	directive    = "license_default"
 	subtreeDir   = "license_subtree"
 	strictDir    = "license_strict"
 	filesDir     = "license_files"
 	symlinksDir  = "license_follow_symlinks"
-	detectorDir  = "license_detector"
 	confDir      = "license_confidence"
 
 	customLicensePrefix = "LicenseRef-"
@@ -111,6 +105,7 @@ const (
 	metadataModule  = "package_metadata"
 	licenseKind     = "license"
 	licenseKindKind = "license_kind"
+	exceptionKind   = "license_exception"
 	metadataKind    = "package_metadata"
 	copyrightKind   = "copyright_notice"
 	copyrightName   = "gazelle_generated_copyright_notice"
@@ -123,78 +118,45 @@ type licenseLang struct {
 	flagStrict   strictFlag
 	flagFollow   bool
 	flagFiles    string
-	flagDetector detectorFlag
 	flagConf     confFlag
 
 	mu    sync.Mutex
 	decls map[string]*declaration
 }
 
-// detectorFlag collects repeated -license_detector="name [file]" values.
-type detectorFlag []string
-
-func (s *detectorFlag) String() string { return fmt.Sprint(*s) }
-
-func (s *detectorFlag) Set(v string) error {
-	if _, _, err := parseDetector(v); err != nil {
-		return err
-	}
-	*s = append(*s, v)
-	return nil
-}
-
-// parseDetector reads "name [file]".
-func parseDetector(v string) (name, file string, err error) {
-	fields := strings.Fields(v)
-	if len(fields) == 0 || len(fields) > 2 {
-		return "", "", fmt.Errorf("want `name [file]`, got %q", v)
-	}
-	if !validDetector(fields[0]) {
-		return "", "", fmt.Errorf("unknown license detector %q", fields[0])
-	}
-	if len(fields) == 2 {
-		file = fields[1]
-	}
-	return fields[0], file, nil
-}
-
-// confFlag collects repeated -license_confidence="detector=percent [file]" values.
+// confFlag collects repeated -license_confidence="percent [file]" values.
 type confFlag []string
 
 func (s *confFlag) String() string { return fmt.Sprint(*s) }
 
 func (s *confFlag) Set(v string) error {
-	if _, _, _, err := parseConfFlag(v); err != nil {
+	if _, _, err := parseConfFlag(v); err != nil {
 		return err
 	}
 	*s = append(*s, v)
 	return nil
 }
 
-// parseConfFlag reads "detector=percent [file]".
-func parseConfFlag(v string) (detector string, percent float64, file string, err error) {
+// parseConfFlag reads "percent [file]".
+func parseConfFlag(v string) (percent float64, file string, err error) {
 	fields := strings.Fields(v)
 	if len(fields) == 0 || len(fields) > 2 {
-		return "", 0, "", fmt.Errorf("want detector=percent [file], got %q", v)
+		return 0, "", fmt.Errorf("want `percent [file]`, got %q", v)
 	}
-	detector, pct, ok := strings.Cut(fields[0], "=")
-	if !ok {
-		return "", 0, "", fmt.Errorf("want detector=percent [file], got %q", v)
-	}
-	percent, err = parseConfidence(detector, pct)
+	percent, err = parseConfidence(fields[0])
 	if len(fields) == 2 {
 		file = fields[1]
 	}
-	return detector, percent, file, err
+	return percent, file, err
 }
 
-// parseConfidence validates "<percent>" for a detector.
-func parseConfidence(detector, percent string) (float64, error) {
+// parseConfidence validates "<percent>".
+func parseConfidence(percent string) (float64, error) {
 	f, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(percent), "%"), 64)
 	if err != nil {
 		return 0, fmt.Errorf("bad license confidence %q: %v", percent, err)
 	}
-	return f, validateConfidence(detector, f)
+	return f, validateConfidence(f)
 }
 
 // subtreeFlag collects repeated -license_subtree=dir=label values.
@@ -213,8 +175,7 @@ func (s *subtreeFlag) Set(v string) error {
 func (l *licenseLang) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config) {
 	fs.StringVar(&l.flagDefault, "license_default", "", "default license target for every package, optionally followed by its SPDX id")
 	fs.Var(&l.flagSubtrees, "license_subtree", "dir=label [spdx]: license target for a directory and below (repeatable)")
-	fs.Var(&l.flagDetector, "license_detector", "name [file]: license detector, scancode (default when available, else licensecheck), licensecheck or licenseclassifier, for everything or for one file (repeatable)")
-	fs.Var(&l.flagConf, "license_confidence", "detector=percent: minimum confidence for a detector (repeatable)")
+	fs.Var(&l.flagConf, "license_confidence", "percent [file]: minimum ScanCode confidence, for everything or for one file (repeatable)")
 	fs.StringVar(&l.flagFiles, "license_files", "", "license file names to scan, space or comma separated; `default` stands for the standard names")
 	fs.BoolVar(&l.flagFollow, "license_follow_symlinks", true, "follow symlinked license files to the real file")
 	l.flagStrict = strictFlag{strictFull}
@@ -226,19 +187,12 @@ func (l *licenseLang) CheckFlags(fs *flag.FlagSet, c *config.Config) error {
 	if l.flagFiles != "" {
 		cfg.files = parseFiles(l.flagFiles)
 	}
-	for _, v := range l.flagDetector {
-		name, file, err := parseDetector(v)
-		if err != nil {
-			return err
-		}
-		cfg.setDetector(name, file, "")
-	}
 	for _, v := range l.flagConf {
-		name, pct, file, err := parseConfFlag(v)
+		pct, file, err := parseConfFlag(v)
 		if err != nil {
 			return err
 		}
-		cfg.setConfidence(name, pct, file, "")
+		cfg.setConfidence(pct, file, "")
 	}
 	cfg.declared = parseDeclared(l.flagDefault)
 	cfg.owner = ""
@@ -263,7 +217,7 @@ func NewLanguage() language.Language {
 func (*licenseLang) Name() string { return languageName }
 
 func (*licenseLang) KnownDirectives() []string {
-	return []string{directive, subtreeDir, strictDir, detectorDir, confDir, filesDir, symlinksDir}
+	return []string{directive, subtreeDir, strictDir, confDir, filesDir, symlinksDir}
 }
 
 // declared is a license target and, optionally, the SPDX id it stands for.
@@ -295,20 +249,16 @@ type licenseConfig struct {
 	subtrees map[string]declared
 	// strict is how much of the license files' state is enforced.
 	strict strictness
-	// detector selects the license detector; empty means defaultDetector.
-	detector string
 	// files are the names (globs, case-insensitive) of the license files to
 	// scan; nil selects defaultLicenseFiles.
 	files []string
 	// noSymlinks ignores symlinked license files instead of following them.
 	noSymlinks bool
-	// fileDetector overrides detector for one file, keyed by repo-relative path.
-	fileDetector map[string]string
-	// confidence holds the minimum percentage chosen per detector.
-	confidence map[string]float64
+	// confidence is the minimum percentage chosen; 0 selects defaultConfidence.
+	confidence float64
 	// fileConfidence overrides confidence for one file, keyed by its
-	// repo-relative path and then by detector.
-	fileConfidence map[string]map[string]float64
+	// repo-relative path.
+	fileConfidence map[string]float64
 	// prefix is the Go import path of the repository root (from the
 	// `gazelle:prefix` directive), used to build the purl of generated metadata.
 	prefix string
@@ -318,45 +268,20 @@ type licenseConfig struct {
 	explicit bool
 }
 
-// setDetector selects the detector globally or, when file is set, for that
-// file only (file is relative to rel).
-func (cfg *licenseConfig) setDetector(name, file, rel string) {
-	if file == "" {
-		cfg.detector = name
-		return
-	}
-	files := make(map[string]string, len(cfg.fileDetector)+1)
-	for k, v := range cfg.fileDetector {
-		files[k] = v
-	}
-	files[path.Clean(path.Join(rel, file))] = name
-	cfg.fileDetector = files
-}
-
-// setConfidence records a minimum for a detector, globally or, when file is
-// set, for that file only (file is relative to rel). It copies the maps first
+// setConfidence records the minimum percentage, globally or, when file is
+// set, for that file only (file is relative to rel). It copies the map first
 // because configs are shared with parent directories.
-func (cfg *licenseConfig) setConfidence(detector string, percent float64, file, rel string) {
+func (cfg *licenseConfig) setConfidence(percent float64, file, rel string) {
 	if file == "" {
-		cfg.confidence = withConfidence(cfg.confidence, detector, percent)
+		cfg.confidence = percent
 		return
 	}
-	key := path.Clean(path.Join(rel, file))
-	files := make(map[string]map[string]float64, len(cfg.fileConfidence)+1)
+	files := make(map[string]float64, len(cfg.fileConfidence)+1)
 	for k, v := range cfg.fileConfidence {
 		files[k] = v
 	}
-	files[key] = withConfidence(files[key], detector, percent)
+	files[path.Clean(path.Join(rel, file))] = percent
 	cfg.fileConfidence = files
-}
-
-func withConfidence(m map[string]float64, name string, v float64) map[string]float64 {
-	out := make(map[string]float64, len(m)+1)
-	for k, x := range m {
-		out[k] = x
-	}
-	out[name] = v
-	return out
 }
 
 func getConfig(c *config.Config) *licenseConfig {
@@ -392,26 +317,20 @@ func (l *licenseLang) Configure(c *config.Config, rel string, f *rule.File) {
 					log.Fatalf("gazelle license: license_strict: %v", err)
 				}
 				cfg.strict = level
-			case detectorDir:
-				name, file, err := parseDetector(d.Value)
-				if err != nil {
-					log.Fatalf("gazelle license: license_detector: %v", err)
-				}
-				cfg.setDetector(name, file, rel)
 			case confDir:
 				fields := strings.Fields(d.Value)
-				if len(fields) < 2 || len(fields) > 3 {
-					log.Fatalf("gazelle license: want `license_confidence <detector> <percent> [file]`, got %q", d.Value)
+				if len(fields) < 1 || len(fields) > 2 {
+					log.Fatalf("gazelle license: want `license_confidence <percent> [file]`, got %q", d.Value)
 				}
-				v, err := parseConfidence(fields[0], fields[1])
+				v, err := parseConfidence(fields[0])
 				if err != nil {
 					log.Fatalf("gazelle license: %v", err)
 				}
 				file := ""
-				if len(fields) == 3 {
-					file = fields[2]
+				if len(fields) == 2 {
+					file = fields[1]
 				}
-				cfg.setConfidence(fields[0], v, file, rel)
+				cfg.setConfidence(v, file, rel)
 			case subtreeDir:
 				fields := strings.Fields(d.Value)
 				if len(fields) < 2 || len(fields) > 3 {
@@ -490,26 +409,18 @@ func isLicenseFile(names []string, file string) bool {
 	return false
 }
 
-// detectFile matches one license file of the directory rel (at dir on disk)
-// with the detector and confidence configured for it.
-func detectFile(dir, rel, name string, cfg *licenseConfig) (Detection, string, error) {
+// detectFile reads one license file of the directory rel (at dir on disk)
+// with the confidence configured for it.
+func detectFile(dir, rel, name string, cfg *licenseConfig) (Detection, error) {
 	text, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
-		return Detection{}, "", err
+		return Detection{}, err
 	}
-	detector := cfg.detector
-	if v, ok := cfg.fileDetector[path.Join(rel, name)]; ok {
-		detector = v
-	}
-	if detector == "" {
-		detector = resolveDefaultDetector()
-	}
-	minPercent := cfg.confidence[detector]
-	if v, ok := cfg.fileConfidence[path.Join(rel, name)][detector]; ok {
+	minPercent := cfg.confidence
+	if v, ok := cfg.fileConfidence[path.Join(rel, name)]; ok {
 		minPercent = v
 	}
-	det, err := Detect(detector, text, minPercent)
-	return det, detector, err
+	return Detect(text, minPercent)
 }
 
 // strictness is how much Gazelle enforces about the license files it finds.
@@ -590,7 +501,7 @@ func checkDir(dir, rel string, cfg *licenseConfig) error {
 	}
 	found := map[string]bool{}
 	for _, name := range files {
-		det, detector, err := detectFile(dir, rel, name, cfg)
+		det, err := detectFile(dir, rel, name, cfg)
 		if err != nil {
 			return err
 		}
@@ -598,7 +509,7 @@ func checkDir(dir, rel string, cfg *licenseConfig) error {
 			if cfg.strict == strictRelaxed {
 				continue
 			}
-			return fmt.Errorf("%s/%s does not match a standard license (%s confidence %.1f%%); it needs an explicit declaration through supply_chain_tools", where, name, detector, det.Percent)
+			return fmt.Errorf("%s/%s does not match a standard license (scancode confidence %.1f%%); it needs an explicit declaration through supply_chain_tools", where, name, det.Percent)
 		}
 		for _, id := range det.IDs {
 			found[id] = true
@@ -639,10 +550,13 @@ func (*licenseLang) Kinds() map[string]rule.KindInfo {
 			MergeableAttrs: map[string]bool{attrName: true},
 		},
 		licenseKind: {
-			NonEmptyAttrs:  map[string]bool{"kind": true},
-			MergeableAttrs: map[string]bool{"kind": true, "text": true},
+			MergeableAttrs: map[string]bool{"kind": true, "expression": true, "kinds": true, "text": true}, // kind: drop it from files generated before expressions
 		},
 		licenseKindKind: {
+			NonEmptyAttrs:  map[string]bool{"identifier": true},
+			MergeableAttrs: map[string]bool{"identifier": true, "full_name": true},
+		},
+		exceptionKind: {
 			NonEmptyAttrs:  map[string]bool{"identifier": true},
 			MergeableAttrs: map[string]bool{"identifier": true, "full_name": true},
 		},
@@ -665,6 +579,7 @@ func (*licenseLang) ApparentLoads(moduleToApparentName func(string) string) []ru
 	return []rule.LoadInfo{
 		{Name: "@" + repo + "//licenses/rules:license.bzl", Symbols: []string{licenseKind}},
 		{Name: "@" + repo + "//licenses/rules:license_kind.bzl", Symbols: []string{licenseKindKind}},
+		{Name: "@" + repo + "//licenses/rules:license_exception.bzl", Symbols: []string{exceptionKind}},
 		{Name: "@" + repo + "//rules:package_metadata.bzl", Symbols: []string{metadataKind}},
 		{Name: "@" + repo + "//attributes:copyright_notice.bzl", Symbols: []string{copyrightKind}},
 	}
@@ -699,14 +614,26 @@ func (l *licenseLang) GenerateRules(args language.GenerateArgs) language.Generat
 	specs := l.specsIn(args.Rel)
 	kinds := map[string]bool{}
 	for _, sp := range specs {
-		if sp.kindID != "" && !kinds[sp.kindName] {
-			kinds[sp.kindName] = true
-			add(customKind(sp))
+		for _, c := range sp.customs {
+			if !kinds[c.kindName] {
+				kinds[c.kindName] = true
+				add(customKind(c))
+			}
 		}
 	}
 	for _, sp := range specs {
 		r := rule.NewRule(licenseKind, sp.name)
-		r.SetAttr("kind", sp.kind)
+		// SPDX ids of the expression resolve to the targets of
+		// @package_metadata//licenses/spdx; only the custom ones need to be
+		// passed.
+		r.SetAttr("expression", sp.expression)
+		if len(sp.customs) > 0 {
+			var labels []string
+			for _, c := range sp.customs {
+				labels = append(labels, ":"+c.kindName)
+			}
+			r.SetAttr("kinds", labels)
+		}
 		// Referenced from the package_metadata, which may live in another package.
 		r.SetAttr("visibility", []string{"//visibility:public"})
 		if sp.file != "" {
@@ -767,32 +694,49 @@ type licenseSpec struct {
 	// pkg is the directory the license() lives in, and file the license file
 	// there, empty when the declaration's directory has none.
 	pkg, file string
-	kind      string
-	// kindID is the LicenseRef- id of a license that has no SPDX target. Its
-	// license_kind, named kindName and called kindFull, lives next to the
-	// license() and kind is a label to it.
-	kindID, kindName, kindFull string
+	// expression is the SPDX license expression of the file: a single license
+	// ("MIT") or several ("MIT AND Apache-2.0").
+	expression string
+	// customs are the licenses that have no SPDX target (LicenseRef- ids). Their
+	// license_kind lives next to the license().
+	customs []customLicense
 }
 
-// customSpec fills in the license_kind of a LicenseRef- id. The full name
+// customLicense is the license_kind of a LicenseRef- id, named kindName and
+// called full.
+type customLicense struct {
+	id, kindName, full string
+	// exception marks a custom license exception, the operand of WITH. It is a
+	// license_exception rather than a license_kind, and its id is an
+	// AdditionRef-.
+	exception bool
+}
+
+// customOf describes the license_kind of a LicenseRef- id. The full name
 // defaults to the id without its prefix.
-func customSpec(sp licenseSpec, id, kindName, full string) licenseSpec {
+func customOf(id, kindName, full string) customLicense {
 	if full == "" {
 		full = strings.TrimPrefix(id, customLicensePrefix)
 	}
-	sp.kindID, sp.kindName, sp.kindFull = id, kindName, full
-	sp.kind = ":" + kindName
-	return sp
+	return customLicense{id: id, kindName: kindName, full: full}
 }
 
-// customKind is the license_kind of a LicenseRef- id.
-func customKind(sp licenseSpec) *rule.Rule {
-	r := rule.NewRule(licenseKindKind, sp.kindName)
+// customKind is the license_kind of a LicenseRef- id, or the license_exception
+// of a custom exception.
+func customKind(c customLicense) *rule.Rule {
+	kind := licenseKindKind
+	if c.exception {
+		kind = exceptionKind
+	}
+	r := rule.NewRule(kind, c.kindName)
 	r.SetAttr("visibility", []string{"//visibility:public"})
-	r.SetAttr("identifier", sp.kindID)
-	r.SetAttr("full_name", sp.kindFull)
+	r.SetAttr("identifier", c.id)
+	r.SetAttr("full_name", c.full)
 	return r
 }
+
+// additionRef is the id of a custom license exception.
+const additionRefPrefix = "AdditionRef-"
 
 // buildDeclaration lists the license() targets of the declaration made in the
 // directory rel.
@@ -803,13 +747,12 @@ func buildDeclaration(repoRoot, rel string, cfg *licenseConfig) *declaration {
 		return &declaration{specs: specs, copyrights: copyrights}
 	}
 	d := &declaration{}
-	kind := "@" + metadataModule + "//licenses/spdx:" + cfg.spdx
 	custom := strings.HasPrefix(cfg.spdx, customLicensePrefix)
 	mk := func(sp licenseSpec) licenseSpec {
+		sp.expression = cfg.spdx
 		if custom {
-			return customSpec(sp, cfg.spdx, generatedPrefix+"kind", "")
+			sp.customs = []customLicense{customOf(cfg.spdx, generatedPrefix+"kind", "")}
 		}
-		sp.kind = kind
 		return sp
 	}
 	for _, f := range files {
@@ -821,41 +764,62 @@ func buildDeclaration(repoRoot, rel string, cfg *licenseConfig) *declaration {
 	return d
 }
 
-// detectSpecs reads the SPDX ids from the license files. A file with several
-// ids gets one license() per id, since a license() has a single kind. Files
-// that match no standard license are reported and skipped: dependencies are
-// not ours to fail on. The copyright notices of the recognized files are
-// returned too, when the detector reports them.
+// detectSpecs reads the SPDX ids from the license files. A file gets one
+// license(): a kind when it holds a single license, an expression when it holds
+// several. Files that match no standard license are reported and skipped:
+// dependencies are not ours to fail on. The copyright notices of the
+// recognized files are returned too, from ScanCode.
 func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) ([]licenseSpec, []string) {
 	dir := filepath.Join(repoRoot, filepath.FromSlash(rel))
 	var specs []licenseSpec
 	var copyrights []string
 	for _, f := range files {
-		det, detector, err := detectFile(dir, rel, f.name, cfg)
+		det, err := detectFile(dir, rel, f.name, cfg)
 		if err != nil {
 			log.Printf("gazelle license: %s: %v", path.Join(rel, f.name), err)
 			continue
 		}
 		if !det.Confident || len(det.IDs) == 0 {
-			log.Printf("gazelle license: %s does not match a known license (%s confidence %.1f%%); no license() generated", path.Join(rel, f.name), detector, det.Percent)
+			log.Printf("gazelle license: %s does not match a known license (scancode confidence %.1f%%); no license() generated", path.Join(rel, f.name), det.Percent)
 			continue
 		}
 		for _, c := range det.Copyrights {
 			copyrights = appendUnique(copyrights, c)
 		}
+		sp := licenseSpec{name: licenseTarget(f.name), pkg: f.pkg, file: f.base}
+		exceptions := exceptionIDs(det.Expression)
+		expression := det.Expression
 		for _, id := range det.IDs {
-			name := licenseTarget(f.name)
-			if len(det.IDs) > 1 {
-				name += "_" + licenseSuffix(strings.TrimPrefix(id, scancodeCustom))
+			if !strings.HasPrefix(id, customLicensePrefix) {
+				continue
 			}
-			sp := licenseSpec{name: name, pkg: f.pkg, file: f.base, kind: "@" + metadataModule + "//licenses/spdx:" + id}
-			if strings.HasPrefix(id, customLicensePrefix) {
-				sp = customSpec(sp, id, generatedPrefix+"kind_"+licenseSuffix(strings.TrimPrefix(id, scancodeCustom)), det.Names[id])
+			suffix := licenseSuffix(strings.TrimPrefix(id, scancodeCustom))
+			c := customOf(id, generatedPrefix+"kind_"+suffix, det.Names[id])
+			if exceptions[id] {
+				// ScanCode names a custom exception with a LicenseRef-, but
+				// SPDX spells it AdditionRef- and it is its own kind of target.
+				c = customOf(additionRefPrefix+strings.TrimPrefix(id, customLicensePrefix), generatedPrefix+"exception_"+suffix, det.Names[id])
+				c.exception = true
+				expression = strings.ReplaceAll(expression, "WITH "+id, "WITH "+c.id)
 			}
-			specs = append(specs, sp)
+			sp.customs = append(sp.customs, c)
 		}
+		sp.expression = expression
+		specs = append(specs, sp)
 	}
 	return specs, copyrights
+}
+
+// withException finds the license exception that follows WITH.
+var withException = regexp.MustCompile(`(?i)\bWITH\s+([A-Za-z0-9.+:-]+)`)
+
+// exceptionIDs returns the ids used as the exception of a WITH in an expression.
+func exceptionIDs(expr string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range withException.FindAllStringSubmatch(expr, -1) {
+		out[m[1]] = true
+	}
+	return out
 }
 
 const (

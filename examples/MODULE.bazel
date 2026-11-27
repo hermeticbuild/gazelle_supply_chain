@@ -18,28 +18,28 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "supply-chain-go", version = "0.0.6")
 bazel_dep(name = "gazelle_supply_chain", version = "HEAD")
 
-# Tip of darkrift/supply-chain@concluded-license-overrides, whose SBOM output
-# includes license information.
-GIT_COMMIT = "c31412e3383a60b5ff1f13a1f7c1f77e66fa96fc"
+# Tip of the default branch of bazel-contrib/supply-chain: license expressions,
+# license_exception, and SBOM output that includes license information.
+GIT_COMMIT = "b096bfe928df459d8a413fb970fd6b0787235eeb"
 
 git_override(
     module_name = "package_metadata",
     commit = GIT_COMMIT,
-    remote = "https://github.com/darkrift/supply-chain.git",
+    remote = "https://github.com/bazel-contrib/supply-chain.git",
     strip_prefix = "metadata",
 )
 
 git_override(
     module_name = "supply_chain_tools",
     commit = GIT_COMMIT,
-    remote = "https://github.com/darkrift/supply-chain.git",
+    remote = "https://github.com/bazel-contrib/supply-chain.git",
     strip_prefix = "tools",
 )
 
 git_override(
     module_name = "supply-chain-go",
     commit = GIT_COMMIT,
-    remote = "https://github.com/darkrift/supply-chain.git",
+    remote = "https://github.com/bazel-contrib/supply-chain.git",
     strip_prefix = "lib/supplychain-go",
 )
 
@@ -48,9 +48,10 @@ local_path_override(
     path = "..",
 )
 
-# The Mattermost server module requires Go 1.26.10.
+# supply-chain-go requires Go 1.27, which also satisfies the Mattermost server
+# module (Go 1.26.10).
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
-go_sdk.download(version = "1.26.10")
+go_sdk.download(version = "1.27.4")
 
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
@@ -66,20 +67,20 @@ go_deps.gazelle_default_attributes(
 )
 
 # go.yaml.in/yaml/v3 has one LICENSE file that holds MIT and Apache-2.0 plus
-# explanatory prose. The scancode detector extracts both licenses from the one
+# explanatory prose. ScanCode extracts both licenses from the one
 # file at a 100 score, but only ~79% of the file is license text, below its 90
 # default, so lower the confidence for that file.
 # Only a few files (apic.go, emitterc.go, parserc.go, readerc.go, scannerc.go,
 # writerc.go, yamlh.go, yamlprivateh.go) are MIT, ported from libyaml; the rest
 # is Apache-2.0. The patch below, applied after Gazelle, moves those files into
 # a filegroup with MIT metadata and gives the library itself Apache-2.0.
-# TODO: once package_metadata supports license expressions, declare the module
-# as `Apache-2.0 AND MIT` and drop the patch.
+# The module as a whole is declared `MIT AND Apache-2.0` as an expression; the
+# patch is kept because it attributes each file to its own license, which a
+# module-wide expression can't.
 go_deps.gazelle_override(
     build_extra_args = [
         "-license_default=//_gazelle_generated:package_metadata detect",
-        "-license_detector=scancode LICENSE",
-        "-license_confidence=scancode=75 LICENSE",
+        "-license_confidence=75 LICENSE",
         "-license_strict",
     ],
     path = "go.yaml.in/yaml/v3",
@@ -90,19 +91,15 @@ go_deps.module_override(
     path = "go.yaml.in/yaml/v3",
 )
 
-# sigs.k8s.io/yaml vendors forks of go-yaml in goyaml.v2/ with their own LICENSE,
-# and another in goyaml.v3/, both of which strict mode wants declared. The v3
-# license text holds MIT and Apache-2.0 plus prose, so only ~79% of it is license
-# text for scancode, below its 90% default: lower it for that file.
+# json-gold's ld/testdata/LICENSE.md is a test fixture, not a license: only the
+# real LICENSE at the root should count, so don't fail on files that can't be
+# classified.
 go_deps.gazelle_override(
     build_extra_args = [
         "-license_default=//_gazelle_generated:package_metadata detect",
-        "-license_subtree=goyaml.v2=//goyaml.v2:package_metadata detect",
-        "-license_subtree=goyaml.v3=//goyaml.v3:package_metadata detect",
-        "-license_confidence=scancode=75 goyaml.v3/LICENSE",
-        "-license_strict",
+        "-license_strict=relaxed",
     ],
-    path = "sigs.k8s.io/yaml",
+    path = "github.com/piprate/json-gold",
 )
 
 # testify vendors difflib and spew in internal/ with their own LICENSE files.
@@ -138,7 +135,7 @@ go_deps.gazelle_override(
 )
 
 # BuildBuddy ships its own BUILD files and we keep them. Gazelle runs with only
-# the license language (-lang=license), so it just merges one
+# the supply_chain language (-lang=supply_chain), so it just merges one
 # package(default_package_metadata = ...) call into each existing BUILD file and
 # touches nothing else. The license plugin takes its settings as flags because
 # build_directives would overwrite BuildBuddy's root BUILD file:
@@ -147,11 +144,11 @@ go_deps.gazelle_override(
 # -license_strict makes Gazelle fail on a LICENSE file that is undeclared or
 # that doesn't match its declared SPDX id. BuildBuddy's root LICENSE is MIT plus
 # a carve-out for enterprise/, which scancode reports as separate licenses next
-# to MIT, so the declared MIT is confirmed by the default detector. The
+# to MIT, so the declared MIT is confirmed by ScanCode. The
 # enterprise/LICENSE has no SPDX text, so its declaration uses a LicenseRef- id.
 go_deps.gazelle_override(
     build_extra_args = [
-        "-lang=license",
+        "-lang=supply_chain",
         "-license_strict",
         "-license_default=//_gazelle_generated:package_metadata MIT",
         "-license_subtree=enterprise=//enterprise:package_metadata LicenseRef-BuildBuddy-Enterprise",
@@ -166,6 +163,7 @@ go_deps.module_override(
     patches = ["//patches:buildbuddy_root_build.patch"],
     path = "github.com/buildbuddy-io/buildbuddy",
 )
+
 # Mattermost's server module is AGPL-3.0, but the module zip leaves out the
 # repository's root LICENSE.txt, so there is no file to detect it from and it is
 # declared. server/enterprise has its own source-available license, which only
@@ -182,13 +180,14 @@ use_repo(
     go_deps,
     "com_github_buildbuddy_io_buildbuddy",
     "com_github_mattermost_mattermost_server_v8",
+    "com_github_pquerna_cachecontrol",
 )
 
 # go_repository always runs the Gazelle from @bazel_gazelle_go_repository_tools.
 # Replace that repo with one built from the same Gazelle plus the license plugin.
 gazelle_tools = use_repo_rule("@gazelle_supply_chain//:tools_repo.bzl", "gazelle_tools_with_license")
 
-# The scancode detector is a Python program: this interpreter (hermetic, from
+# ScanCode, which reads the license files, is a Python program: this interpreter (hermetic, from
 # rules_python) hosts a venv built from the hash-locked requirements.
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(python_version = "3.12")

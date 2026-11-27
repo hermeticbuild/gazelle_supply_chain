@@ -10,9 +10,9 @@ The binaries are built with the host `go` (the same constraint the stock
 tools repo has), using `go build -overlay` so the plugin and the language list
 are injected into the Gazelle module without modifying it.
 
-The optional `scancode` detector runs the ScanCode Toolkit. When
-`scancode_python` points at a hermetic interpreter (for example rules_python's
-`@python_3_12_host//:python`), the rule builds a venv from the hash-locked
+The plugin reads license files with the ScanCode Toolkit. `scancode_python`
+points at a hermetic interpreter (for example rules_python's
+`@python_3_12_host//:python`); the rule builds a venv from the hash-locked
 `scancode_requirements.lock` (wheels only, every hash verified) and installs a
 `bin/scancode` wrapper next to the Gazelle binary, where the plugin finds it.
 """
@@ -26,7 +26,7 @@ filegroup(name = "gazelle", srcs = ["bin/gazelle"])
 
 filegroup(name = "generate_repo_config", srcs = ["bin/generate_repo_config"])
 
-filegroup(name = "scancode", srcs = glob(["bin/scancode"]))
+filegroup(name = "scancode", srcs = ["bin/scancode"])
 
 exports_files(["ROOT"])
 """
@@ -135,24 +135,16 @@ def _impl(ctx):
     ctx.watch(files)
     ctx.watch(scancode)
 
-    # The plugin needs licensecheck, which Gazelle's go.mod doesn't list, so
-    # build with an extended copy of the module files; -mod=mod bypasses
-    # Gazelle's vendor directory, which doesn't contain it.
-    needs = {
-        "github.com/google/licensecheck": "v0.3.1",
-        "github.com/google/licenseclassifier/v2": "v2.0.0",
-        "github.com/davecgh/go-spew": "v1.1.1",
-        "github.com/sergi/go-diff": "v1.1.0",
-    }
+    # Build with a copy of the module files so the v2 replace below doesn't
+    # touch Gazelle's own; -mod=mod bypasses Gazelle's vendor directory.
     # Gazelle versions whose binary already takes v2 languages are split into
     # two modules joined by go.work, which -modfile can't use; point the root
     # module at the local v2 module instead.
     replace = ""
     if "bazel-contrib/bazel-gazelle/v2" in ctx.read(gazelle_dir + "/go.mod"):
         replace = "replace github.com/bazel-contrib/bazel-gazelle/v2 => %s/v2\n" % gazelle_dir
-    ctx.file("overlay.mod", ctx.read(gazelle_dir + "/go.mod") + "\n" + "".join(["require %s %s\n" % kv for kv in needs.items()]) + replace)
-    sums = [l for l in ctx.read(Label("//:go.sum")).splitlines() if l.split(" ")[0] in needs]
-    ctx.file("overlay.sum", ctx.read(gazelle_dir + "/go.sum") + "\n".join(sums) + "\n")
+    ctx.file("overlay.mod", ctx.read(gazelle_dir + "/go.mod") + "\n" + replace)
+    ctx.file("overlay.sum", ctx.read(gazelle_dir + "/go.sum"))
 
     langs_src = ctx.read(gazelle_dir + "/cmd/gazelle/langs.go")
     if "bazel-gazelle/v2/language" in langs_src:
@@ -190,8 +182,7 @@ def _impl(ctx):
         if result.return_code:
             fail("failed to build %s: %s" % (tool, result.stderr))
 
-    if ctx.attr.scancode_python:
-        _install_scancode(ctx)
+    _install_scancode(ctx)
 
     ctx.file("BUILD.bazel", _BUILD)
     ctx.file("ROOT", "")
@@ -201,7 +192,8 @@ gazelle_tools_with_license = repository_rule(
     attrs = {
         "scancode_python": attr.label(
             allow_single_file = True,
-            doc = "A hermetic Python interpreter (3.12 for the default lock) that hosts scancode. Without it the scancode detector is unavailable.",
+            mandatory = True,
+            doc = "A hermetic Python interpreter (3.12 for the default lock) that hosts scancode, which reads the license files.",
         ),
         "scancode_requirements": attr.label(
             allow_single_file = True,

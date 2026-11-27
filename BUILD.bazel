@@ -15,9 +15,6 @@ go_library(
         "@gazelle//config",
         "@gazelle//language",
         "@gazelle//rule",
-        "@com_github_google_licensecheck//:licensecheck",
-        "@com_github_google_licenseclassifier_v2//:licenseclassifier",
-        "@com_github_google_licenseclassifier_v2//assets",
     ],
 )
 

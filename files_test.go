@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -42,8 +43,8 @@ func TestDetectSpecs(t *testing.T) {
 
 	d := buildDeclaration(root, "", cfg)
 	// LICENSE.txt matches no standard license and is skipped.
-	want := licenseSpec{name: "gazelle_generated_license", file: "LICENSE", kind: "@package_metadata//licenses/spdx:MIT"}
-	if len(d.specs) != 1 || d.specs[0] != want {
+	want := licenseSpec{name: "gazelle_generated_license", file: "LICENSE", expression: "MIT"}
+	if len(d.specs) != 1 || !reflect.DeepEqual(d.specs[0], want) {
 		t.Errorf("specs = %+v", d.specs)
 	}
 }
@@ -54,12 +55,12 @@ func TestStaticDeclaration(t *testing.T) {
 	write(t, root, "LICENSE.txt", "x")
 
 	d := buildDeclaration(root, "", &licenseConfig{declared: declared{target: metaLabel, spdx: "MIT"}})
-	if len(d.specs) != 2 || d.specs[0].kindID != "" || d.specs[0].name != "gazelle_generated_license" || d.specs[1].name != "gazelle_generated_license_txt" {
+	if len(d.specs) != 2 || len(d.specs[0].customs) != 0 || d.specs[0].name != "gazelle_generated_license" || d.specs[1].name != "gazelle_generated_license_txt" {
 		t.Errorf("declaration = %+v", d)
 	}
 
 	d = buildDeclaration(root, "", &licenseConfig{declared: declared{target: metaLabel, spdx: "LicenseRef-Acme"}})
-	if d.specs[0].kindID != "LicenseRef-Acme" || d.specs[0].kindFull != "Acme" || d.specs[0].kind != ":gazelle_generated_kind" {
+	if len(d.specs[0].customs) != 1 || d.specs[0].customs[0].id != "LicenseRef-Acme" || d.specs[0].customs[0].full != "Acme" || d.specs[0].expression != "LicenseRef-Acme" {
 		t.Errorf("custom declaration = %+v", d)
 	}
 
@@ -188,8 +189,8 @@ func TestDetectFollowsSymlinks(t *testing.T) {
 	symlink(t, root, "real/MIT", "LICENSE")
 
 	d := buildDeclaration(root, "", &licenseConfig{declared: declared{target: metaLabel, spdx: detectValue}})
-	want := licenseSpec{name: "gazelle_generated_license", pkg: "real", file: "MIT", kind: "@package_metadata//licenses/spdx:MIT"}
-	if len(d.specs) != 1 || d.specs[0] != want {
+	want := licenseSpec{name: "gazelle_generated_license", pkg: "real", file: "MIT", expression: "MIT"}
+	if len(d.specs) != 1 || !reflect.DeepEqual(d.specs[0], want) {
 		t.Errorf("specs = %+v, want %+v", d.specs, want)
 	}
 }
