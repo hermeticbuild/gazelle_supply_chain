@@ -65,7 +65,7 @@ Instead of an SPDX id, a declaration can say `detect`: `-license_default="//_gaz
 
 ### Which files are scanned
 
-By default: `LICENSE` and `LICENCE` (plain, `.txt`, `.md`, `.rst`), `COPYING` (plain, `.txt`, `.md`) and `UNLICENSE` (plain, `.txt`), case-insensitively. `NOTICE` and `PATENTS` are not scanned: they are attribution and patent grants, not license texts.
+By default: `LICENSE` and `LICENCE` (plain, `.txt`, `.md`, `.rst`), `COPYING` (plain, `.txt`, `.md`) and `UNLICENSE` (plain, `.txt`), case-insensitively. `NOTICE` and `PATENTS` are not scanned for licenses: they are attribution and patent grants, not license texts. With a `detect` declaration the `NOTICE` files (`NOTICE`, `NOTICE.txt`, `NOTICE.md`, case-insensitively, symlinks not followed) are still read for their copyright notices, which are added to the `copyright_notice`: a bare license text such as Apache-2.0's has no holder line, and the project's copyright is in its `NOTICE`.
 
 ```starlark
 # gazelle:license_files default NOTICE LICENSE-*

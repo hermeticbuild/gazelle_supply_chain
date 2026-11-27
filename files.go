@@ -121,3 +121,38 @@ func (l *licenseLang) specsIn(rel string) (specs []licenseSpec) {
 	}
 	return specs
 }
+
+// noticeFiles are the attribution files read for copyright notices only. They
+// are not license texts, so their licenses are not detected: a bare Apache-2.0
+// LICENSE has no holder line, and the project's copyright is in its NOTICE.
+var noticeFiles = []string{"NOTICE", "NOTICE.txt", "NOTICE.md"}
+
+// noticeCopyrights returns the copyright notices of the NOTICE files of the
+// directory rel, in file name order and without duplicates. A file ScanCode
+// can't read is reported and skipped. Symlinks are not followed.
+func noticeCopyrights(repoRoot, rel string, cfg *licenseConfig) []string {
+	dir := filepath.Join(repoRoot, filepath.FromSlash(rel))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if e.Type().IsRegular() && isLicenseFile(noticeFiles, e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	var copyrights []string
+	for _, name := range names {
+		det, err := detectFile(dir, rel, name, cfg)
+		if err != nil {
+			log.Printf("gazelle license: %s: %v", path.Join(rel, name), err)
+			continue
+		}
+		for _, c := range det.Copyrights {
+			copyrights = appendUnique(copyrights, c)
+		}
+	}
+	return copyrights
+}

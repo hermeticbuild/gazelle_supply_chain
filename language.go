@@ -768,7 +768,7 @@ func buildDeclaration(repoRoot, rel string, cfg *licenseConfig) *declaration {
 // license(): a kind when it holds a single license, an expression when it holds
 // several. Files that match no standard license are reported and skipped:
 // dependencies are not ours to fail on. The copyright notices of the
-// recognized files are returned too, from ScanCode.
+// recognized files and of the NOTICE files are returned too, from ScanCode.
 func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) ([]licenseSpec, []string) {
 	dir := filepath.Join(repoRoot, filepath.FromSlash(rel))
 	var specs []licenseSpec
@@ -806,6 +806,10 @@ func detectSpecs(repoRoot, rel string, cfg *licenseConfig, files []licenseFile) 
 		}
 		sp.expression = expression
 		specs = append(specs, sp)
+	}
+	// The NOTICE files add the notices a bare license text does not carry.
+	for _, c := range noticeCopyrights(repoRoot, rel, cfg) {
+		copyrights = appendUnique(copyrights, c)
 	}
 	return specs, copyrights
 }

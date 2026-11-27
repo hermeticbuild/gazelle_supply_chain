@@ -355,3 +355,33 @@ func TestOffEnforcesNothing(t *testing.T) {
 	c.Exts = map[string]interface{}{}
 	l.Configure(c, "", parse(t, "", "# gazelle:license_strict false\n# gazelle:license_default //:a Apache-2.0\n"))
 }
+
+func TestDetectSpecsReadsCopyrightsOfNoticeFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "LICENSE", mitText)
+	write(t, root, "NOTICE", "Notice file one.\n")
+	write(t, root, "notice.txt", "Notice file two.\n")
+	write(t, root, "NOTICE-extra", "Not a notice file name.\n")
+	fakeScancode(t, `{"files":[{"percentage_of_license_text":0,"license_detections":[],
+ "copyrights":[{"copyright":"Copyright 2012 The Example Authors"},{"copyright":"Copyright 2012 The Example Authors"}]}]}`)
+	cfg := &licenseConfig{declared: declared{target: metaLabel, spdx: detectValue}}
+
+	specs, copyrights := detectSpecs(root, "", cfg, nil)
+	if len(specs) != 0 {
+		t.Errorf("a NOTICE file must not produce a license: %+v", specs)
+	}
+	if want := []string{"Copyright 2012 The Example Authors"}; !reflect.DeepEqual(copyrights, want) {
+		t.Errorf("copyrights = %q, want %q", copyrights, want)
+	}
+}
+
+func TestNoticeCopyrightsIgnoresNonNoticeFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "README.md", "Copyright 2012 Somebody\n")
+	write(t, root, "NOTICE-extra", "Copyright 2012 Somebody\n")
+	cfg := &licenseConfig{declared: declared{target: metaLabel, spdx: detectValue}}
+
+	if got := noticeCopyrights(root, "", cfg); len(got) != 0 {
+		t.Errorf("copyrights = %q, want none", got)
+	}
+}
