@@ -52,6 +52,7 @@ local_path_override(
 # module (Go 1.26.10).
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
 go_sdk.download(version = "1.27.4")
+use_repo(go_sdk, "go_sdk")
 
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
@@ -195,6 +196,7 @@ use_repo(python, "python_3_12_host")
 
 gazelle_tools(
     name = "gazelle_with_license",
+    go_sdk_root = "@go_sdk//:host_compatible_root_file",
     scancode_python = "@python_3_12_host//:python",
 )
 

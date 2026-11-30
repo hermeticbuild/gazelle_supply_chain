@@ -117,9 +117,11 @@ def _install_scancode(ctx):
     )
 
 def _impl(ctx):
-    go = ctx.which("go")
-    if not go:
-        fail("A host `go` binary is required to build the Gazelle tools.")
+    # The Go SDK comes from the `go_sdk_root` attribute (rules_go's hermetic SDK), not from PATH,
+    # so the result only depends on the declared inputs.
+    go = ctx.path(ctx.attr.go_sdk_root).dirname.get_child("bin", "go")
+    if not go.exists:
+        fail("%s has no bin/go: go_sdk_root must be the ROOT file of a Go SDK." % ctx.attr.go_sdk_root)
 
     # -overlay keys must match the real path Go sees, so resolve symlinks.
     resolved = ctx.execute(["sh", "-c", 'cd "$1" && pwd -P', "sh", str(ctx.path(Label("@gazelle//:MODULE.bazel")).dirname)])
@@ -177,7 +179,8 @@ def _impl(ctx):
                 "./cmd/" + tool,
             ],
             working_directory = gazelle_dir,
-            environment = {"CGO_ENABLED": "0", "GOWORK": "off"},
+            # GOTOOLCHAIN=local: never let go download another toolchain than the SDK given.
+            environment = {"CGO_ENABLED": "0", "GOWORK": "off", "GOTOOLCHAIN": "local"},
         )
         if result.return_code:
             fail("failed to build %s: %s" % (tool, result.stderr))
@@ -187,9 +190,18 @@ def _impl(ctx):
     ctx.file("BUILD.bazel", _BUILD)
     ctx.file("ROOT", "")
 
+    # The repository only depends on its attributes, the watched files and the variables of
+    # `environ`, so Bazel may store it in the (remote) repo contents cache.
+    return ctx.repo_metadata(reproducible = True)
+
 gazelle_tools_with_license = repository_rule(
     _impl,
     attrs = {
+        "go_sdk_root": attr.label(
+            allow_single_file = True,
+            mandatory = True,
+            doc = "The ROOT file of the Go SDK that builds the tools, for example rules_go's `@go_sdk//:host_compatible_root_file`. bin/go is taken from its directory.",
+        ),
         "scancode_python": attr.label(
             allow_single_file = True,
             mandatory = True,
@@ -201,6 +213,6 @@ gazelle_tools_with_license = repository_rule(
             doc = "Hash-locked requirements for scancode; regenerate with uv pip compile --universal --generate-hashes.",
         ),
     },
-    environ = ["PATH", "GOPROXY", "GOCACHE", "GOPATH"],
+    environ = ["GOPROXY", "GOCACHE", "GOPATH"],
     doc = "Builds a Gazelle (go, proto, visibility, license) in the layout go_repository expects.",
 )

@@ -126,6 +126,8 @@ use_repo(python, "python_3_12_host")
 
 gazelle_tools(
     name = "gazelle_with_license",
+    # The Go SDK that builds Gazelle: rules_go's host-compatible SDK (use_repo(go_sdk, "go_sdk")).
+    go_sdk_root = "@go_sdk//:host_compatible_root_file",
     scancode_python = "@python_3_12_host//:python",
 )
 ```
@@ -231,6 +233,8 @@ use_repo(python, "python_3_12_host")
 
 gazelle_tools(
     name = "gazelle_with_license",
+    # The Go SDK that builds Gazelle: rules_go's host-compatible SDK (use_repo(go_sdk, "go_sdk")).
+    go_sdk_root = "@go_sdk//:host_compatible_root_file",
     scancode_python = "@python_3_12_host//:python",
 )
 
@@ -245,7 +249,7 @@ override_repo(
 
 Notes:
 
-- `gazelle_tools_with_license` builds Gazelle with the host `go` (the same requirement as the stock tools repo) and takes the Gazelle version from the `gazelle` module you depend on (v1 and v2 releases are handled).
+- `gazelle_tools_with_license` builds Gazelle with the Go SDK given by `go_sdk_root` (rules_go's hermetic SDK, not the `go` of `PATH`), declares itself reproducible so Bazel can store it in the (remote) repo contents cache, and takes the Gazelle version from the `gazelle` module you depend on (v1 and v2 releases are handled).
 - `go_deps` passes `build_extra_args` to the Gazelle run of each module. `gazelle_default_attributes` sets them for every module, and `gazelle_override` replaces them for one module, so repeat the flags that must stay (such as `-license_default`).
 - A module that ships its own BUILD files keeps them: pass `-lang=supply_chain` in its `build_extra_args` to only append the license tags, as the BuildBuddy override in `examples/MODULE.bazel` does.
 - The license targets are generated in the fetched repository, so after changing flags Bazel refetches the affected modules.
