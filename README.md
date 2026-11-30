@@ -115,7 +115,7 @@ A per-file setting wins over the global one. As flags, quote the pair: `-license
 
 #### Installing ScanCode
 
-ScanCode is a Python program. `gazelle_tools_with_license` installs it hermetically from a Python interpreter you give it, for example the one rules_python provides; `scancode_python` is required:
+ScanCode is a Python program. `gazelle_tools_with_license` installs it hermetically from a Python interpreter you give it, for example the one rules_python provides; `scancode_python` is required. The interpreter is copied into the repository and the hash-locked wheels are installed next to it (no venv), with a `bin/scancode` that finds both relative to itself, so the repository can be moved and stored in Bazel's (remote) repo contents cache:
 
 ```starlark
 bazel_dep(name = "rules_python", version = "1.7.0")

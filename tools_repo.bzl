@@ -97,22 +97,39 @@ func init() {
 """
 
 def _install_scancode(ctx):
-    python = ctx.path(ctx.attr.scancode_python)
+    """Installs scancode so that the repository can be moved: nothing refers to its own location.
+
+    The interpreter is copied into the repository, the wheels go to a plain `--target` directory
+    (no venv: a venv records the absolute path of its interpreter and of itself) and `bin/scancode`
+    locates both relative to its own path. This lets Bazel store the repository in its (remote)
+    repo contents cache and materialize it anywhere.
+    """
     lock = ctx.path(ctx.attr.scancode_requirements)
     ctx.watch(lock)
-    venv = ctx.path("scancode_venv")
+    host_python = ctx.path(ctx.attr.scancode_python)
+    prefix = ctx.execute([str(host_python), "-c", "import sys; print(sys.base_prefix)"])
+    if prefix.return_code:
+        fail("failed to locate the interpreter of scancode_python: " + prefix.stderr)
+    result = ctx.execute(["cp", "-R", prefix.stdout.strip(), str(ctx.path("python"))])
+    if result.return_code:
+        fail("failed to copy the interpreter: " + result.stderr)
+    python = ctx.path("python").get_child("bin", "python3")
     env = {"PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     for args in [
-        [str(python), "-m", "venv", str(venv)],
         # --only-binary and --require-hashes: nothing is built or unpinned.
-        [str(venv.get_child("bin", "python")), "-m", "pip", "install", "--quiet", "--only-binary=:all:", "--require-hashes", "--no-deps", "-r", str(lock)],
+        [str(python), "-m", "pip", "install", "--quiet", "--only-binary=:all:", "--require-hashes", "--no-deps", "--target", str(ctx.path("scancode_site")), "-r", str(lock)],
     ]:
         result = ctx.execute(args, environment = env)
         if result.return_code:
             fail("failed to set up scancode (%s): %s" % (" ".join(args[:3]), result.stderr))
+    # pip writes console scripts whose shebang is the absolute path of the interpreter; none is used.
+    ctx.delete(ctx.path("scancode_site").get_child("bin"))
     ctx.file(
         "bin/scancode",
-        "#!/bin/sh\nexec '%s' \"$@\"\n" % venv.get_child("bin", "scancode"),
+        """#!/bin/sh
+d=$(cd "$(dirname "$0")/.." && pwd -P)
+PYTHONPATH="$d/scancode_site${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 exec "$d/python/bin/python3" -c 'import sys; from scancode.cli import scancode; sys.argv[0] = "scancode"; scancode()' "$@"
+""",
         executable = True,
     )
 
@@ -169,6 +186,7 @@ def _impl(ctx):
             [
                 go,
                 "build",
+                "-trimpath",
                 "-overlay",
                 str(ctx.path("overlay.json")),
                 "-mod=mod",
@@ -186,6 +204,10 @@ def _impl(ctx):
             fail("failed to build %s: %s" % (tool, result.stderr))
 
     _install_scancode(ctx)
+
+    # Build-time files that hold absolute paths: not needed once the tools are built.
+    for path in ["overlay.json", "overlay.mod", "overlay.sum", "overlay"]:
+        ctx.delete(path)
 
     ctx.file("BUILD.bazel", _BUILD)
     ctx.file("ROOT", "")

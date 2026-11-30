@@ -189,7 +189,7 @@ use_repo(
 gazelle_tools = use_repo_rule("@gazelle_supply_chain//:tools_repo.bzl", "gazelle_tools_with_license")
 
 # ScanCode, which reads the license files, is a Python program: this interpreter (hermetic, from
-# rules_python) hosts a venv built from the hash-locked requirements.
+# rules_python) is copied next to the wheels of the hash-locked requirements.
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(python_version = "3.12")
 use_repo(python, "python_3_12_host")
